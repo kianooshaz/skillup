@@ -567,6 +567,23 @@ func (m *Model) handleAddAgentsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m *Model) ensureFindVisible() {
+	h := m.findHeight()
+	if m.findCursor < m.findTop {
+		m.findTop = m.findCursor
+	}
+	if m.findCursor >= m.findTop+h {
+		m.findTop = m.findCursor - h + 1
+	}
+	if m.findTop < 0 {
+		m.findTop = 0
+	}
+	maxTop := max(len(m.findResults)-h, 0)
+	if m.findTop > maxTop {
+		m.findTop = maxTop
+	}
+}
+
 func (m *Model) handleFindKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.findFocusInput {
 		switch msg.String() {
@@ -603,11 +620,21 @@ func (m *Model) handleFindKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case keyUp, keyK:
 		if m.findCursor > 0 {
 			m.findCursor--
+			m.ensureFindVisible()
 		}
 	case keyDown, keyJ:
 		if m.findCursor < len(m.findResults)-1 {
 			m.findCursor++
+			m.ensureFindVisible()
 		}
+	case "pgup":
+		m.findCursor = max(m.findCursor-m.findHeight(), 0)
+		m.ensureFindVisible()
+	case "pgdown":
+		if len(m.findResults) > 0 {
+			m.findCursor = min(m.findCursor+m.findHeight(), len(m.findResults)-1)
+		}
+		m.ensureFindVisible()
 	case keyEnter:
 		if m.findCursor < 0 || m.findCursor >= len(m.findResults) {
 			return m, nil

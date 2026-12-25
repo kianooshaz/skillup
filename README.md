@@ -2,10 +2,6 @@
 
 `skillup` is an interactive terminal UI for managing Agent Skills across coding agents.
 
-The TUI workflow, layout and project structure are inspired by [goup](https://github.com/kianooshaz/goup).
-
-The application logic is implemented in Go using `bubbletea`, `bubbles` and `lipgloss`.
-
 ## Requirements
 
 - Go 1.27 or later

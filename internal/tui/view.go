@@ -127,6 +127,11 @@ func (m *Model) listView() string {
 			b.WriteString(m.renderSkillRow(m.items[idx], row == m.cursor))
 			b.WriteString("\n")
 		}
+		if it := m.currentItem(); it != nil && it.UpdateError != "" {
+			b.WriteString("\n  " + warningStyle.Render(markerWarning+" Check failed for "+it.Name+":") + "\n")
+			b.WriteString("    " + errorStyle.Render(it.UpdateError) + "\n")
+			b.WriteString("    " + dimmedStyle.Render("Press s to see every failed check.") + "\n")
+		}
 	}
 
 	b.WriteString("\n")
@@ -182,7 +187,7 @@ func (m *Model) countsSummary() string {
 		parts = append(parts, fmt.Sprintf("%d untracked", untracked))
 	}
 	if failed > 0 {
-		parts = append(parts, fmt.Sprintf("%d check failed", failed))
+		parts = append(parts, fmt.Sprintf("%d check failed (s)", failed))
 	}
 	return strings.Join(parts, " · ")
 }
@@ -193,16 +198,16 @@ func (m *Model) renderSkillRow(it skill.InstalledSkill, isCursor bool) string {
 		check = checkboxSelected
 	}
 	status := it.Status()
-	statusText := status
+	statusText := padRight(status, statusColumnW)
 	switch status {
 	case "tracked":
-		statusText = successStyle.Render(status)
+		statusText = successStyle.Render(statusText)
 	case "missing":
-		statusText = errorStyle.Render(status)
+		statusText = errorStyle.Render(statusText)
 	case "modified":
-		statusText = warningStyle.Render(status)
+		statusText = warningStyle.Render(statusText)
 	case "untracked":
-		statusText = mutedStyle.Render(status)
+		statusText = mutedStyle.Render(statusText)
 	}
 	agentCount := fmt.Sprintf("%d", len(it.Agents))
 	if len(it.Agents) == 0 {
@@ -224,7 +229,7 @@ func (m *Model) renderSkillRow(it skill.InstalledSkill, isCursor bool) string {
 	line := fmt.Sprintf("  %s %s %s %s %s %s",
 		check,
 		padRight(it.Name, nameColumnWidth),
-		padRight(statusText, statusColumnW),
+		statusText,
 		padRight(agentCount, agentsColumnW),
 		padRight(it.Source, sourceColumnW),
 		update,
@@ -268,12 +273,15 @@ func (m *Model) detailView() string {
 		}
 		row("Agents:", strings.Join(names, ", "))
 	}
+	if it.UpdateError != "" {
+		row("Check error:", errorStyle.Render(it.UpdateError))
+	}
 	if it.UpdateChecked {
 		switch {
 		case it.UpdateAvailable:
 			row("Update:", successStyle.Render("available"+latestRefSuffix(it.LatestRef)))
 		case it.UpdateError != "":
-			row("Update:", errorStyle.Render(it.UpdateError))
+			// Shown above as Check error.
 		default:
 			row("Update:", dimmedStyle.Render("up to date"))
 		}

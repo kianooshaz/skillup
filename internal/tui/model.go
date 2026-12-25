@@ -531,6 +531,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.findCursor = 0
 		m.findTop = 0
+		m.ensureFindVisible()
 		return m, nil
 	case findFetchDoneMsg:
 		if msg.err != nil {

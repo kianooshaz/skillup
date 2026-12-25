@@ -167,10 +167,10 @@ func CheckUpdates(ctx context.Context, opts CheckOptions, onProgress ProgressFun
 		index[installed[i].Name] = &installed[i]
 	}
 	type outcome struct {
-		name    string
-		fetched []source.FetchedSkill
-		err     error
-		commit  string
+		name   string
+		hash   string
+		err    error
+		commit string
 	}
 	var wg sync.WaitGroup
 	var mu sync.Mutex
@@ -211,7 +211,12 @@ func CheckUpdates(ctx context.Context, opts CheckOptions, onProgress ProgressFun
 					outcomes = append(outcomes, outcome{name: l.Name, err: fmt.Errorf("skill not found in source")})
 					continue
 				}
-				outcomes = append(outcomes, outcome{name: l.Name, fetched: []source.FetchedSkill{fs}, commit: commit})
+				h, herr := lock.ComputeSkillFolderHash(fs.Dir)
+				if herr != nil {
+					outcomes = append(outcomes, outcome{name: l.Name, err: herr})
+					continue
+				}
+				outcomes = append(outcomes, outcome{name: l.Name, hash: h, commit: commit})
 			}
 		}()
 	}
@@ -230,18 +235,11 @@ func CheckUpdates(ctx context.Context, opts CheckOptions, onProgress ProgressFun
 			s.UpdateError = o.err.Error()
 			continue
 		}
-		for _, fs := range o.fetched {
-			h, err := lock.ComputeSkillFolderHash(fs.Dir)
-			if err != nil {
-				s.UpdateError = err.Error()
-				continue
-			}
-			l := byName[s.Name]
-			if s.Missing || h != l.lockHash() {
-				s.UpdateAvailable = true
-				s.LatestHash = h
-				s.LatestRef = o.commit
-			}
+		l := byName[s.Name]
+		if s.Missing || o.hash != l.lockHash() {
+			s.UpdateAvailable = true
+			s.LatestHash = o.hash
+			s.LatestRef = o.commit
 		}
 	}
 	if onProgress != nil {
