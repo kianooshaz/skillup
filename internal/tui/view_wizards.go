@@ -307,6 +307,7 @@ func (m *Model) sourcesView() string {
 	}
 	if m.sourcesError != "" {
 		b.WriteString("\n  " + errorStyle.Render(markerError+" "+m.sourcesError) + "\n")
+		b.WriteString("  " + dimmedStyle.Render("Press r to retry.") + "\n")
 	}
 	list := m.filteredSources()
 	if len(list) > 0 {
@@ -332,7 +333,7 @@ func (m *Model) sourcesView() string {
 			}
 			b.WriteString(line + "\n")
 		}
-	} else if m.sourcesQuery != "" && !m.sourcesSearching {
+	} else if m.sourcesQuery != "" && !m.sourcesSearching && m.sourcesError == "" && len(m.sourcesResults) > 0 {
 		b.WriteString("\n  " + dimmedStyle.Render("No sources match the current filter.") + "\n")
 	}
 	b.WriteString("\n")

@@ -33,7 +33,7 @@ type FoundSkill struct {
 	Installs    int
 }
 
-var searchClient = &http.Client{Timeout: 15 * time.Second}
+var searchClient = &http.Client{Timeout: 25 * time.Second}
 
 func searchAPIBase() string {
 	if v := strings.TrimSpace(os.Getenv("SKILLS_API_URL")); v != "" {

@@ -598,15 +598,15 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.sourcesSearching = false
 		if msg.err != nil {
+			// Keep any previously loaded results visible; only show the error.
 			m.sourcesError = msg.err.Error()
-			m.sourcesResults = nil
 		} else {
 			m.sourcesError = ""
 			m.sourcesResults = msg.results
+			m.sourcesSelected = map[string]bool{}
+			m.sourcesCursor = 0
+			m.sourcesTop = 0
 		}
-		m.sourcesSelected = map[string]bool{}
-		m.sourcesCursor = 0
-		m.sourcesTop = 0
 		return m, nil
 	case sourcesFetchDoneMsg:
 		if msg.err != nil {
