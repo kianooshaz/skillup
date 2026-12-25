@@ -1,0 +1,230 @@
+package tui
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/kianooshaz/skillup/internal/agent"
+)
+
+func (m *Model) addSourceView() string {
+	var b strings.Builder
+	b.WriteString(titleStyle.Render("\n  Add skill"))
+	b.WriteString("\n\n")
+	b.WriteString("  " + mutedStyle.Render("Source (owner/repo, local path, git URL, SKILL.md or archive URL):") + "\n")
+	b.WriteString("  " + m.sourceInput.View() + "\n\n")
+	depth := checkboxEmpty
+	if m.addFullDepth {
+		depth = checkboxSelected
+	}
+	b.WriteString(fmt.Sprintf("  %s %s  %s\n", depth, "Search all subdirectories (full depth)", dimmedStyle.Render("Tab to toggle")))
+	if m.statusMsg != "" {
+		style := infoStyle
+		if m.statusIsErr {
+			style = errorStyle
+		}
+		b.WriteString("\n  " + style.Render(m.statusMsg) + "\n")
+	}
+	b.WriteString("\n  " + infoStyle.Render("Enter") + " " + dimmedStyle.Render("Fetch source") + "    " +
+		infoStyle.Render("Esc") + " " + dimmedStyle.Render("Cancel") + "\n")
+	return appStyle.Render(b.String())
+}
+
+func (m *Model) addSelectView() string {
+	var b strings.Builder
+	b.WriteString(titleStyle.Render("\n  Select skills to install"))
+	b.WriteString("\n\n")
+	if m.fetched != nil {
+		b.WriteString(fmt.Sprintf("  %s %s\n\n", mutedStyle.Render("Source:"), m.fetched.Source.Raw))
+	}
+	if len(m.addSkills) == 0 {
+		b.WriteString(dimmedStyle.Render("  No skills found in source.") + "\n")
+	} else {
+		h := m.addSkillHeight()
+		end := min(m.addSkillTop+h, len(m.addSkills))
+		for i := m.addSkillTop; i < end; i++ {
+			s := m.addSkills[i]
+			check := checkboxEmpty
+			if m.addSelectedSkills[s.Name] {
+				check = checkboxSelected
+			}
+			line := fmt.Sprintf("  %s %s  %s", check, padRight(s.Name, 30), dimmedStyle.Render(truncate(s.Description, max(m.width-48, 20))))
+			if i == m.addCursor {
+				line = cursorStyle.Render(line)
+			}
+			b.WriteString(line + "\n")
+		}
+	}
+	if m.statusMsg != "" {
+		style := infoStyle
+		if m.statusIsErr {
+			style = errorStyle
+		}
+		b.WriteString("\n  " + style.Render(m.statusMsg) + "\n")
+	}
+	b.WriteString("\n  " + dimmedStyle.Render("↑/↓ Navigate  Space Select  a All  n None  Enter Continue  Esc Cancel") + "\n")
+	return appStyle.Render(b.String())
+}
+
+func (m *Model) addAgentsView() string {
+	var b strings.Builder
+	b.WriteString(titleStyle.Render("\n  Choose agents and scope"))
+	b.WriteString("\n\n")
+	scope := "project"
+	if m.wizardGlobal {
+		scope = "global"
+	}
+	mode := "symlink"
+	if m.wizardCopy {
+		mode = "copy"
+	}
+	names := m.selectedAddSkillNames()
+	b.WriteString(fmt.Sprintf("  %s %s    %s %s    %s %s    %s %d\n\n",
+		mutedStyle.Render("Scope:"), infoStyle.Render(scope),
+		mutedStyle.Render("Mode:"), infoStyle.Render(mode),
+		mutedStyle.Render("Skills:"), infoStyle.Render(fmt.Sprintf("%d", len(names))),
+		mutedStyle.Render("Selected agents:"), len(m.selectedAddAgents()),
+	))
+	b.WriteString(fmt.Sprintf("  %s %s\n", mutedStyle.Render("Skills:"), strings.Join(names, ", ")))
+	b.WriteString(fmt.Sprintf("  %s %s  %s\n\n",
+		mutedStyle.Render("Options:"),
+		dimmedStyle.Render("Tab/g scope · c copy/symlink · * all · 0 none · t detected"),
+		"",
+	))
+	h := m.addAgentHeight()
+	end := min(m.addAgentTop+h, len(m.addAgentList))
+	detected := map[agent.AgentType]bool{}
+	for _, a := range agent.DetectInstalledAgents(m.cwd) {
+		detected[a] = true
+	}
+	for i := m.addAgentTop; i < end; i++ {
+		a := m.addAgentList[i]
+		cfg := agent.Agents[a]
+		check := checkboxEmpty
+		if m.addSelectedAgents[a] {
+			check = checkboxSelected
+		}
+		label := string(a)
+		if cfg.DisplayName != "" && cfg.DisplayName != label {
+			label = fmt.Sprintf("%s (%s)", cfg.DisplayName, a)
+		}
+		marker := "  "
+		if detected[a] {
+			marker = successStyle.Render("● ")
+		}
+		line := fmt.Sprintf("  %s %s %s", check, marker, padRight(label, 42))
+		if i == m.addAgentCursor {
+			line = cursorStyle.Render(line)
+		}
+		b.WriteString(line + "\n")
+	}
+	if m.statusMsg != "" {
+		style := infoStyle
+		if m.statusIsErr {
+			style = errorStyle
+		}
+		b.WriteString("\n  " + style.Render(m.statusMsg) + "\n")
+	}
+	b.WriteString("\n  " + dimmedStyle.Render("↑/↓ Navigate  Space Toggle  Enter Continue  Esc Back") + "\n")
+	return appStyle.Render(b.String())
+}
+
+func (m *Model) findView() string {
+	var b strings.Builder
+	b.WriteString(titleStyle.Render("\n  Find skills on skills.sh"))
+	b.WriteString("\n\n")
+	b.WriteString("  " + infoStyle.Render("Search:") + " " + m.findInput.View() + "\n")
+	if m.findSearching {
+		b.WriteString("\n  " + m.spinner.View() + " " + dimmedStyle.Render("Searching...") + "\n")
+	}
+	if m.findError != "" {
+		b.WriteString("\n  " + errorStyle.Render(markerError+" "+m.findError) + "\n")
+	}
+	if m.findSearched && !m.findSearching && m.findError == "" && len(m.findResults) == 0 {
+		b.WriteString("\n  " + dimmedStyle.Render("  No results found.") + "\n")
+	}
+	if len(m.findResults) > 0 {
+		b.WriteString("\n")
+		header := fmt.Sprintf("  %s %s %s", padRight("Skill", 28), padRight("Source", 38), "Installs")
+		b.WriteString(dimmedStyle.Render(header) + "\n")
+		b.WriteString(dimmedStyle.Render(strings.Repeat("─", max(m.width-4, 50))) + "\n")
+		h := m.findHeight()
+		end := min(m.findTop+h, len(m.findResults))
+		for i := m.findTop; i < end; i++ {
+			r := m.findResults[i]
+			line := fmt.Sprintf("  %s %s %s", padRight(r.Name, 28), padRight(r.Source, 38), fmt.Sprintf("%d", r.Installs))
+			if !m.findFocusInput && i == m.findCursor {
+				line = cursorStyle.Render(line)
+			}
+			b.WriteString(line + "\n")
+		}
+	}
+	b.WriteString("\n")
+	if m.findFocusInput {
+		b.WriteString("  " + dimmedStyle.Render("Type query  Enter Search  Esc Back"))
+	} else {
+		b.WriteString("  " + dimmedStyle.Render("↑/↓ Navigate  Enter Install  / New search  Esc Back"))
+	}
+	b.WriteString("\n")
+	return appStyle.Render(b.String())
+}
+
+func (m *Model) findHeight() int {
+	h := m.height - 14
+	if h < 3 {
+		h = 3
+	}
+	return h
+}
+
+func (m *Model) initView() string {
+	var b strings.Builder
+	b.WriteString(titleStyle.Render("\n  Init new skill"))
+	b.WriteString("\n\n")
+	b.WriteString("  " + mutedStyle.Render("Skill name (leave empty to create ./SKILL.md):") + "\n")
+	b.WriteString("  " + m.initInput.View() + "\n\n")
+	b.WriteString("  " + infoStyle.Render("Enter") + " " + dimmedStyle.Render("Create template") + "    " +
+		infoStyle.Render("Esc") + " " + dimmedStyle.Render("Cancel") + "\n")
+	return appStyle.Render(b.String())
+}
+
+func (m *Model) configView() string {
+	var b strings.Builder
+	b.WriteString(titleStyle.Render("\n  Configuration"))
+	b.WriteString("\n\n")
+	b.WriteString("  " + mutedStyle.Render("Project canonical directory:") + "\n")
+	b.WriteString("  " + m.cfgProjectInput.View() + "\n\n")
+	b.WriteString("  " + mutedStyle.Render("Global canonical directory:") + "\n")
+	b.WriteString("  " + m.cfgGlobalInput.View() + "\n\n")
+	b.WriteString("  " + dimmedStyle.Render("Tab Switch field  Enter Save  Esc Cancel") + "\n")
+	return appStyle.Render(b.String())
+}
+
+func (m *Model) useView() string {
+	var b strings.Builder
+	b.WriteString(titleStyle.Render("\n  Use a skill without installing"))
+	b.WriteString("\n\n")
+	b.WriteString("  " + mutedStyle.Render("Package and skill (package@skill):") + "\n")
+	b.WriteString("  " + m.useInput.View() + "\n\n")
+	b.WriteString("  " + infoStyle.Render("Enter") + " " + dimmedStyle.Render("Fetch prompt") + "    " +
+		infoStyle.Render("Esc") + " " + dimmedStyle.Render("Cancel") + "\n")
+	return appStyle.Render(b.String())
+}
+
+func (m *Model) useResultView() string {
+	var b strings.Builder
+	b.WriteString(titleStyle.Render("\n  " + m.useName))
+	b.WriteString("\n\n")
+	lines := strings.Split(m.useContent, "\n")
+	visible := max(m.height-8, 5)
+	start := m.useScroll
+	if start > len(lines) {
+		start = len(lines)
+	}
+	end := min(start+visible, len(lines))
+	for _, line := range lines[start:end] {
+		b.WriteString("  " + line + "\n")
+	}
+	b.WriteString("\n  " + dimmedStyle.Render(fmt.Sprintf("Lines %d-%d of %d  ↑/↓ Scroll  Esc/q Back", start+1, end, len(lines))) + "\n")
+	return appStyle.Render(b.String())
+}

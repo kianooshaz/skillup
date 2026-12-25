@@ -1,0 +1,12 @@
+{
+  "version": 2,
+  "skills": {
+    "hello-skill": {
+      "source": "./sources/hello-skill",
+      "sourceType": "local",
+      "computedHash": "529c4ccfdf01c373d126e3baa7143efea1cf0b293d93b00e2ec3b9c626d68ae8",
+      "skillName": "hello-skill",
+      "installMode": "symlink"
+    }
+  }
+}

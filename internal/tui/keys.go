@@ -1,0 +1,706 @@
+package tui
+
+import (
+	"fmt"
+	"strings"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/kianooshaz/skillup/internal/agent"
+	"github.com/kianooshaz/skillup/internal/manager"
+)
+
+const (
+	keyUp        = "up"
+	keyDown      = "down"
+	keyK         = "k"
+	keyJ         = "j"
+	keySpace     = " "
+	keyEnter     = "enter"
+	keyEsc       = "esc"
+	keyCtrlC     = "ctrl+c"
+	keyCtrlH     = "ctrl+h"
+	keyBackspace = "backspace"
+	keyQuit      = "q"
+	keySearch    = "/"
+	keyAll       = "a"
+	keyNone      = "n"
+	keyDetails   = "d"
+	keySkipped   = "s"
+	keyTab       = "tab"
+)
+
+func (m *Model) handleKeyMsg(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch m.screen {
+	case screenLoading:
+		switch msg.String() {
+		case keyQuit, keyEsc, keyCtrlC:
+			if m.cancel != nil {
+				m.cancel()
+			}
+			return m, tea.Quit
+		}
+	case screenList:
+		return m.handleListKey(msg)
+	case screenDetail, screenSkipped:
+		return m.handleBackKey(msg, screenList)
+	case screenHelp, screenUseResult:
+		return m.handleHelpResultKey(msg)
+	case screenConfirm:
+		return m.handleConfirmKey(msg)
+	case screenProcessing:
+		if msg.String() == keyCtrlC {
+			return m, tea.Quit
+		}
+	case screenDone:
+		return m.handleDoneKey(msg)
+	case screenAddSource:
+		return m.handleAddSourceKey(msg)
+	case screenAddSelect:
+		return m.handleAddSelectKey(msg)
+	case screenAddAgents:
+		return m.handleAddAgentsKey(msg)
+	case screenFind:
+		return m.handleFindKey(msg)
+	case screenInit:
+		return m.handleInitKey(msg)
+	case screenConfig:
+		return m.handleConfigKey(msg)
+	case screenUse:
+		return m.handleUseKey(msg)
+	}
+	return m, nil
+}
+
+func (m *Model) handleBackKey(msg tea.KeyMsg, back screen) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case keyCtrlC:
+		return m, tea.Quit
+	case keyQuit, keyEsc, keyEnter, keyDetails, keySkipped:
+		m.screen = back
+	}
+	return m, nil
+}
+
+func (m *Model) handleHelpResultKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case keyCtrlC:
+		return m, tea.Quit
+	case keyQuit, keyEsc, keyEnter:
+		if m.screen == screenUseResult {
+			m.screen = screenList
+		} else {
+			m.screen = m.returnTo
+		}
+	case keyUp, keyK:
+		if m.screen == screenUseResult && m.useScroll > 0 {
+			m.useScroll--
+		}
+	case keyDown, keyJ:
+		if m.screen == screenUseResult {
+			m.useScroll++
+		}
+	case "pgup":
+		m.useScroll -= 10
+		if m.useScroll < 0 {
+			m.useScroll = 0
+		}
+	case "pgdown":
+		if m.screen == screenUseResult {
+			m.useScroll += 10
+		}
+	}
+	return m, nil
+}
+
+func (m *Model) handleListKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.searching {
+		return m.handleSearchKey(msg)
+	}
+	switch msg.String() {
+	case keyQuit:
+		return m, tea.Quit
+	case keyCtrlC:
+		return m, tea.Quit
+	case keyEsc:
+		if m.query != "" {
+			m.query = ""
+			m.cursor = 0
+			m.topIndex = 0
+			m.rebuildVisible()
+			return m, nil
+		}
+		return m, tea.Quit
+	case keySearch:
+		m.searching = true
+		return m, nil
+	case keyUp, keyK:
+		if m.cursor > 0 {
+			m.cursor--
+			m.ensureCursorVisible()
+		}
+	case keyDown, keyJ:
+		if m.cursor < len(m.visible)-1 {
+			m.cursor++
+			m.ensureCursorVisible()
+		}
+	case "pgup":
+		m.cursor = max(m.cursor-m.listHeight(), 0)
+		m.ensureCursorVisible()
+	case "pgdown":
+		if len(m.visible) > 0 {
+			m.cursor = min(m.cursor+m.listHeight(), len(m.visible)-1)
+		}
+		m.ensureCursorVisible()
+	case keySpace:
+		m.toggleCurrent()
+	case keyAll:
+		m.selectAllVisible()
+	case keyNone:
+		m.clearSelection()
+	case keyDetails:
+		if it := m.currentItem(); it != nil {
+			for i := range m.items {
+				if m.items[i].Name == it.Name {
+					m.detailIndex = i
+					break
+				}
+			}
+			m.screen = screenDetail
+		}
+	case keySkipped:
+		hasErrors := false
+		for _, it := range m.items {
+			if it.UpdateError != "" {
+				hasErrors = true
+				break
+			}
+		}
+		if hasErrors || m.statusIsErr {
+			m.screen = screenSkipped
+		} else {
+			m.setStatus("No failed checks to show.", false)
+		}
+	case keyEnter:
+		names := m.selectedNames()
+		if len(names) == 0 {
+			m.setStatus("Select skills with Space first.", false)
+			return m, nil
+		}
+		m.confirmKind = confirmUpdate
+		m.confirmNames = names
+		m.confirmMessage = fmt.Sprintf("Update %d selected %s?", len(names), plural(len(names), "skill", "skills"))
+		m.returnTo = screenList
+		m.screen = screenConfirm
+	case "x":
+		names := m.selectedNames()
+		if len(names) == 0 {
+			m.setStatus("Select skills with Space first.", false)
+			return m, nil
+		}
+		m.confirmKind = confirmRemove
+		m.confirmNames = names
+		m.confirmMessage = fmt.Sprintf("Remove %d selected %s from %s scope?", len(names), plural(len(names), "skill", "skills"), m.scopeName())
+		m.returnTo = screenList
+		m.screen = screenConfirm
+	case "i":
+		m.confirmKind = confirmRestore
+		m.confirmNames = nil
+		m.confirmMessage = fmt.Sprintf("Restore all skills from the %s lockfile?", m.scopeName())
+		m.returnTo = screenList
+		m.screen = screenConfirm
+	case "y":
+		m.confirmKind = confirmSync
+		m.confirmNames = nil
+		m.confirmMessage = "Scan node_modules and install skills shipped by dependencies?"
+		m.returnTo = screenList
+		m.screen = screenConfirm
+	case "+":
+		m.sourceInput.SetValue("")
+		m.sourceInput.Focus()
+		m.addFullDepth = false
+		m.screen = screenAddSource
+	case "f":
+		m.findInput.SetValue("")
+		m.findInput.Focus()
+		m.findFocusInput = true
+		m.findResults = nil
+		m.findSearched = false
+		m.findSearching = false
+		m.findError = ""
+		m.findCursor = 0
+		m.findTop = 0
+		m.screen = screenFind
+	case "N":
+		m.initInput.SetValue("")
+		m.initInput.Focus()
+		m.screen = screenInit
+	case "c":
+		m.loadConfigInputs()
+		m.cfgFocus = 0
+		m.cfgProjectInput.Focus()
+		m.cfgGlobalInput.Blur()
+		m.screen = screenConfig
+	case "u":
+		m.useInput.SetValue("")
+		m.useInput.Focus()
+		m.screen = screenUse
+	case "?":
+		m.returnTo = screenList
+		m.screen = screenHelp
+	case keyTab, "g":
+		m.global = !m.global
+		return m, m.reloadCmd()
+	}
+	return m, nil
+}
+
+func (m *Model) handleSearchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case keyCtrlC:
+		return m, tea.Quit
+	case keyEsc:
+		m.searching = false
+		m.query = ""
+		m.cursor = 0
+		m.topIndex = 0
+		m.rebuildVisible()
+	case keyEnter:
+		m.searching = false
+	case keyBackspace, keyCtrlH:
+		if r := []rune(m.query); len(r) > 0 {
+			m.query = string(r[:len(r)-1])
+			m.cursor = 0
+			m.topIndex = 0
+			m.rebuildVisible()
+		}
+	case keyUp:
+		if m.cursor > 0 {
+			m.cursor--
+			m.ensureCursorVisible()
+		}
+	case keyDown:
+		if m.cursor < len(m.visible)-1 {
+			m.cursor++
+			m.ensureCursorVisible()
+		}
+	case keySpace:
+		m.toggleCurrent()
+	default:
+		if runes := msg.Runes; len(runes) > 0 {
+			m.query += string(runes)
+			m.cursor = 0
+			m.topIndex = 0
+			m.rebuildVisible()
+		}
+	}
+	return m, nil
+}
+
+func (m *Model) handleConfirmKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case keyCtrlC:
+		return m, tea.Quit
+	case keyQuit, keyEsc, "n":
+		m.screen = m.returnTo
+		if m.screen == 0 {
+			m.screen = screenList
+		}
+		return m, nil
+	case keyEnter, "y":
+		switch m.confirmKind {
+		case confirmUpdate:
+			names := append([]string{}, m.confirmNames...)
+			m.screen = screenProcessing
+			m.procKind = procUpdate
+			m.procTitle = fmt.Sprintf("Updating %d %s...", len(names), plural(len(names), "skill", "skills"))
+			return m, updateCmd(names, manager.UpdateOptions{Global: m.global, Cwd: m.cwd})
+		case confirmRemove:
+			names := append([]string{}, m.confirmNames...)
+			m.screen = screenProcessing
+			m.procKind = procRemove
+			m.procTitle = fmt.Sprintf("Removing %d %s...", len(names), plural(len(names), "skill", "skills"))
+			return m, removeCmd(names, manager.RemoveOptions{Global: m.global, Cwd: m.cwd})
+		case confirmRestore:
+			opts := manager.UpdateOptions{Global: m.global, Cwd: m.cwd}
+			m.screen = screenProcessing
+			m.procKind = procRestore
+			m.procTitle = "Restoring skills from lockfile..."
+			return m, restoreCmd(opts)
+		case confirmSync:
+			opts := manager.SyncOptions{Global: m.global, Cwd: m.cwd}
+			m.screen = screenProcessing
+			m.procKind = procSync
+			m.procTitle = "Syncing skills from node_modules..."
+			return m, syncCmd(opts)
+		case confirmAdd:
+			fetched := m.fetched
+			names := m.selectedAddSkillNames()
+			agents := m.selectedAddAgents()
+			opts := manager.InstallOptions{
+				Global:     m.wizardGlobal,
+				Cwd:        m.cwd,
+				Agents:     agents,
+				SkillNames: names,
+				Copy:       m.wizardCopy,
+			}
+			m.fetched = nil
+			m.addSkills = nil
+			m.addSelectedSkills = nil
+			m.screen = screenProcessing
+			m.procKind = procAdd
+			m.procTitle = fmt.Sprintf("Installing %d %s...", len(names), plural(len(names), "skill", "skills"))
+			return m, addInstallCmd(fetched, opts)
+		}
+	}
+	return m, nil
+}
+
+func (m *Model) handleDoneKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case keyQuit, keyEsc, keyEnter, keyCtrlC, keySearch:
+		if m.reloadOnDone {
+			return m, m.reloadCmd()
+		}
+		m.screen = screenList
+		return m, nil
+	}
+	return m, nil
+}
+
+func (m *Model) handleAddSourceKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case keyCtrlC:
+		return m, tea.Quit
+	case keyEsc:
+		m.sourceInput.Blur()
+		m.screen = screenList
+		return m, nil
+	case keyTab:
+		m.addFullDepth = !m.addFullDepth
+		return m, nil
+	case keyEnter:
+		input := strings.TrimSpace(m.sourceInput.Value())
+		if input == "" {
+			m.setStatus("Enter a source first.", true)
+			return m, nil
+		}
+		m.sourceInput.Blur()
+		m.screen = screenProcessing
+		m.procKind = procFetchAdd
+		m.procTitle = "Fetching source..."
+		return m, addFetchCmd(input, m.cwd, m.addFullDepth)
+	}
+	var cmd tea.Cmd
+	m.sourceInput, cmd = m.sourceInput.Update(msg)
+	return m, cmd
+}
+
+func (m *Model) addSkillHeight() int {
+	h := m.height - 12
+	if h < 4 {
+		h = 4
+	}
+	return h
+}
+
+func (m *Model) addAgentHeight() int {
+	h := m.height - 14
+	if h < 4 {
+		h = 4
+	}
+	return h
+}
+
+func (m *Model) ensureAddSkillVisible() {
+	h := m.addSkillHeight()
+	if m.addCursor < m.addSkillTop {
+		m.addSkillTop = m.addCursor
+	}
+	if m.addCursor >= m.addSkillTop+h {
+		m.addSkillTop = m.addCursor - h + 1
+	}
+	if m.addSkillTop < 0 {
+		m.addSkillTop = 0
+	}
+}
+
+func (m *Model) ensureAddAgentVisible() {
+	h := m.addAgentHeight()
+	if m.addAgentCursor < m.addAgentTop {
+		m.addAgentTop = m.addAgentCursor
+	}
+	if m.addAgentCursor >= m.addAgentTop+h {
+		m.addAgentTop = m.addAgentCursor - h + 1
+	}
+	if m.addAgentTop < 0 {
+		m.addAgentTop = 0
+	}
+}
+
+func (m *Model) handleAddSelectKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case keyCtrlC:
+		return m, tea.Quit
+	case keyEsc:
+		m.cancelWizard()
+		m.screen = screenList
+	case keyUp, keyK:
+		if m.addCursor > 0 {
+			m.addCursor--
+			m.ensureAddSkillVisible()
+		}
+	case keyDown, keyJ:
+		if m.addCursor < len(m.addSkills)-1 {
+			m.addCursor++
+			m.ensureAddSkillVisible()
+		}
+	case keySpace:
+		if m.addCursor >= 0 && m.addCursor < len(m.addSkills) {
+			name := m.addSkills[m.addCursor].Name
+			if m.addSelectedSkills[name] {
+				delete(m.addSelectedSkills, name)
+			} else {
+				m.addSelectedSkills[name] = true
+			}
+		}
+	case keyAll:
+		for _, s := range m.addSkills {
+			m.addSelectedSkills[s.Name] = true
+		}
+	case keyNone:
+		m.addSelectedSkills = map[string]bool{}
+	case keyEnter:
+		if len(m.selectedAddSkillNames()) == 0 {
+			m.setStatus("Select at least one skill.", true)
+			return m, nil
+		}
+		m.wizardGlobal = m.global
+		m.wizardCopy = false
+		m.addAgentCursor = 0
+		m.addAgentTop = 0
+		m.initAddAgentList()
+		m.screen = screenAddAgents
+	}
+	return m, nil
+}
+
+func (m *Model) handleAddAgentsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case keyCtrlC:
+		return m, tea.Quit
+	case keyEsc:
+		m.screen = screenAddSelect
+	case keyUp, keyK:
+		if m.addAgentCursor > 0 {
+			m.addAgentCursor--
+			m.ensureAddAgentVisible()
+		}
+	case keyDown, keyJ:
+		if m.addAgentCursor < len(m.addAgentList)-1 {
+			m.addAgentCursor++
+			m.ensureAddAgentVisible()
+		}
+	case "pgup":
+		m.addAgentCursor = max(m.addAgentCursor-m.addAgentHeight(), 0)
+		m.ensureAddAgentVisible()
+	case "pgdown":
+		if len(m.addAgentList) > 0 {
+			m.addAgentCursor = min(m.addAgentCursor+m.addAgentHeight(), len(m.addAgentList)-1)
+		}
+		m.ensureAddAgentVisible()
+	case keySpace:
+		if m.addAgentCursor >= 0 && m.addAgentCursor < len(m.addAgentList) {
+			a := m.addAgentList[m.addAgentCursor]
+			if m.addSelectedAgents[a] {
+				delete(m.addSelectedAgents, a)
+			} else {
+				m.addSelectedAgents[a] = true
+			}
+		}
+	case "*":
+		for _, a := range m.addAgentList {
+			m.addSelectedAgents[a] = true
+		}
+	case "0":
+		m.addSelectedAgents = map[agent.AgentType]bool{}
+	case "t":
+		m.addSelectedAgents = map[agent.AgentType]bool{}
+		detected := agent.DetectInstalledAgents(m.cwd)
+		if len(detected) == 0 {
+			detected = []agent.AgentType{agent.AgentUniversal}
+		}
+		for _, a := range detected {
+			m.addSelectedAgents[a] = true
+		}
+	case keyTab, "g":
+		m.wizardGlobal = !m.wizardGlobal
+	case "c":
+		m.wizardCopy = !m.wizardCopy
+	case keyEnter:
+		names := m.selectedAddSkillNames()
+		agents := m.selectedAddAgents()
+		if len(names) == 0 {
+			m.setStatus("Select at least one skill.", true)
+			return m, nil
+		}
+		if len(agents) == 0 {
+			m.setStatus("Select at least one agent.", true)
+			return m, nil
+		}
+		scope := "project"
+		if m.wizardGlobal {
+			scope = "global"
+		}
+		mode := "symlink"
+		if m.wizardCopy {
+			mode = "copy"
+		}
+		m.confirmKind = confirmAdd
+		m.confirmNames = names
+		m.confirmMessage = fmt.Sprintf("Install %d %s into %s scope for %d %s (%s)?",
+			len(names), plural(len(names), "skill", "skills"), scope,
+			len(agents), plural(len(agents), "agent", "agents"), mode)
+		m.returnTo = screenAddAgents
+		m.screen = screenConfirm
+	}
+	return m, nil
+}
+
+func (m *Model) handleFindKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.findFocusInput {
+		switch msg.String() {
+		case keyCtrlC:
+			return m, tea.Quit
+		case keyEsc:
+			m.findInput.Blur()
+			m.screen = screenList
+			return m, nil
+		case keyEnter:
+			q := strings.TrimSpace(m.findInput.Value())
+			if q == "" {
+				m.setStatus("Enter a search query.", true)
+				return m, nil
+			}
+			m.findSearching = true
+			m.findSearched = true
+			m.findError = ""
+			m.findResults = nil
+			return m, findSearchCmd(q)
+		}
+		var cmd tea.Cmd
+		m.findInput, cmd = m.findInput.Update(msg)
+		return m, cmd
+	}
+	switch msg.String() {
+	case keyCtrlC:
+		return m, tea.Quit
+	case keyEsc, keyQuit:
+		m.screen = screenList
+	case keySearch, "i":
+		m.findFocusInput = true
+		m.findInput.Focus()
+	case keyUp, keyK:
+		if m.findCursor > 0 {
+			m.findCursor--
+		}
+	case keyDown, keyJ:
+		if m.findCursor < len(m.findResults)-1 {
+			m.findCursor++
+		}
+	case keyEnter:
+		if m.findCursor < 0 || m.findCursor >= len(m.findResults) {
+			return m, nil
+		}
+		res := m.findResults[m.findCursor]
+		m.screen = screenProcessing
+		m.procKind = procFetchFin
+		m.procTitle = fmt.Sprintf("Fetching %s...", res.Name)
+		return m, findFetchCmd(res, m.cwd)
+	}
+	return m, nil
+}
+
+func (m *Model) handleInitKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case keyCtrlC:
+		return m, tea.Quit
+	case keyEsc:
+		m.initInput.Blur()
+		m.screen = screenList
+		return m, nil
+	case keyEnter:
+		name := strings.TrimSpace(m.initInput.Value())
+		m.initInput.Blur()
+		m.screen = screenProcessing
+		m.procKind = procInit
+		m.procTitle = "Creating skill template..."
+		return m, initCmd(name, m.cwd)
+	}
+	var cmd tea.Cmd
+	m.initInput, cmd = m.initInput.Update(msg)
+	return m, cmd
+}
+
+func (m *Model) handleConfigKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case keyCtrlC:
+		return m, tea.Quit
+	case keyEsc:
+		m.cfgProjectInput.Blur()
+		m.cfgGlobalInput.Blur()
+		m.screen = screenList
+		return m, nil
+	case keyTab, "shift+tab":
+		m.cfgFocus = 1 - m.cfgFocus
+		if m.cfgFocus == 0 {
+			m.cfgProjectInput.Focus()
+			m.cfgGlobalInput.Blur()
+		} else {
+			m.cfgGlobalInput.Focus()
+			m.cfgProjectInput.Blur()
+		}
+		return m, nil
+	case keyEnter:
+		project := strings.TrimSpace(m.cfgProjectInput.Value())
+		global := strings.TrimSpace(m.cfgGlobalInput.Value())
+		m.cfgProjectInput.Blur()
+		m.cfgGlobalInput.Blur()
+		m.screen = screenProcessing
+		m.procKind = procConfig
+		m.procTitle = "Saving configuration..."
+		return m, configCmd(project, global)
+	}
+	var cmd tea.Cmd
+	if m.cfgFocus == 0 {
+		m.cfgProjectInput, cmd = m.cfgProjectInput.Update(msg)
+	} else {
+		m.cfgGlobalInput, cmd = m.cfgGlobalInput.Update(msg)
+	}
+	return m, cmd
+}
+
+func (m *Model) handleUseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case keyCtrlC:
+		return m, tea.Quit
+	case keyEsc:
+		m.useInput.Blur()
+		m.screen = screenList
+		return m, nil
+	case keyEnter:
+		input := strings.TrimSpace(m.useInput.Value())
+		if input == "" {
+			m.setStatus("Enter a package and skill (package@skill).", true)
+			return m, nil
+		}
+		m.useInput.Blur()
+		m.screen = screenProcessing
+		m.procKind = procUse
+		m.procTitle = "Fetching skill prompt..."
+		return m, useCmd(input, m.cwd)
+	}
+	var cmd tea.Cmd
+	m.useInput, cmd = m.useInput.Update(msg)
+	return m, cmd
+}
