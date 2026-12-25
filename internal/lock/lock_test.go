@@ -59,7 +59,7 @@ func TestSkillFolderHashDeterministicAndExcludes(t *testing.T) {
 	}
 }
 
-func TestLocalLockRoundTripMatchesSklShape(t *testing.T) {
+func TestLocalLockRoundTripShape(t *testing.T) {
 	cwd := t.TempDir()
 	localSrc := filepath.Join(cwd, "src", "demo")
 	writeSkill(t, localSrc, "demo")

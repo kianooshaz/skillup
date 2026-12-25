@@ -1,4 +1,4 @@
-// Package lock reads and writes the skills lockfiles shared with skl.
+// Package lock reads and writes the skills lockfiles.
 package lock
 
 import (
@@ -253,7 +253,7 @@ func WriteLocalLock(lock LocalSkillLockFile, cwd string) error {
 }
 
 // marshalLocalLock produces stable JSON with sorted skill keys and the exact
-// field order skl writes (matching struct declaration order).
+// field order written to disk (matching struct declaration order).
 func marshalLocalLock(lock LocalSkillLockFile) ([]byte, error) {
 	names := make([]string, 0, len(lock.Skills))
 	for name := range lock.Skills {
@@ -356,7 +356,7 @@ func writeFileAtomic(path string, data []byte) error {
 	return os.Rename(tmpName, path)
 }
 
-// --- Skill folder hashing (compatible with skl lock v2) ---
+// --- Skill folder hashing (lock v2) ---
 
 var excludeFiles = map[string]bool{"metadata.json": true}
 var excludeDirs = map[string]bool{".git": true, "__pycache__": true, "__pypackages__": true}

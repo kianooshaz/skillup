@@ -2,12 +2,9 @@
 
 `skillup` is an interactive terminal UI for managing Agent Skills across coding agents.
 
-The project is inspired by two tools:
+The TUI workflow, layout and project structure are inspired by [goup](https://github.com/kianooshaz/goup).
 
-- [goup](https://github.com/kianooshaz/goup) for the TUI workflow, layout, loading/review/result screens and overall project structure.
-- [skl](https://github.com/alexastrum/skl) for the skill-manager behavior, agent support, canonical directories and lockfile format.
-
-The application logic is implemented in Go using `bubbletea`, `bubbles` and `lipgloss`; it does not import `skl` as a library. The agent catalog and detection definitions in `internal/agent` are adapted from `skl` (MIT) so both tools support the same agent directories.
+The application logic is implemented in Go using `bubbletea`, `bubbles` and `lipgloss`.
 
 ## Requirements
 
@@ -75,7 +72,7 @@ Flags:
 ## Features
 
 - Discovers installed skills in the project (`.agents/skills`) and global (`~/.agents/skills`) scopes.
-- Supports all 79 agent environments from `skl`, including detection, project/global directories, universal agents and agent-specific linking.
+- Supports 79 agent environments, including detection, project/global directories, universal agents and agent-specific linking.
 - Merges installed folders with `skills-lock.json` / `~/.agents/.skill-lock.json` and labels each skill as `tracked`, `modified`, `missing` or `untracked`.
 - Starts immediately with a loading screen and checks for updates in the background while the UI stays responsive.
 - Shows per-skill details: status, path, canonical path, source, source type, install mode, linked agents, description and `SKILL.md` content.
@@ -88,12 +85,12 @@ Flags:
 
 ## Lockfiles and compatibility
 
-`skillup` reads and writes the same lockfiles as `skl`:
+`skillup` reads and writes the standard skills lockfiles:
 
 - Project scope: `skills-lock.json` in the project root (version 2; version 1 files are migrated on read).
 - Global scope: `~/.agents/.skill-lock.json` (or `$XDG_STATE_HOME/skills/.skill-lock.json`, version 3).
 
-Each entry records the source, source type, ref/commit when available, skill path/name, install mode and a portable SHA-256 folder hash. `skillup` uses the same hash framing and exclusions as `skl`, so skills installed by either tool are recognized by the other. Configuration is shared through `$XDG_CONFIG_HOME/skills/config.json` (`canonicalDir.project` and `canonicalDir.global`).
+Each entry records the source, source type, ref/commit when available, skill path/name, install mode and a portable SHA-256 folder hash. Configuration lives in `$XDG_CONFIG_HOME/skills/config.json` (`canonicalDir.project` and `canonicalDir.global`).
 
 ## How it works
 
@@ -139,3 +136,5 @@ internal/source/      source parsing, fetching, archives and well-known discover
 internal/pipeline/    background discovery and update-check events
 internal/manager/     install, remove, update, restore, find, use, init, sync
 ```
+
+Inspired by [goup](https://github.com/kianooshaz/goup) and [skl](https://github.com/alexastrum/skl).

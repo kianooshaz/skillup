@@ -311,7 +311,7 @@ func createSymlink(target, linkPath string) error {
 	return os.Symlink(rel, linkPath)
 }
 
-// copyTree copies a skill folder, excluding files/dirs ignored by skl and
+// copyTree copies a skill folder, excluding ignored files/dirs and
 // refusing symlinks that escape the source tree.
 func copyTree(src, dst string) error {
 	root, err := filepath.Abs(src)

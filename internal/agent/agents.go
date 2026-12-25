@@ -1,9 +1,6 @@
 // Package agent contains the supported agent catalog and detection helpers.
 //
-// The agent definitions, path helpers and detection predicates in this file are
-// adapted from skl (https://github.com/alexastrum/skl), Copyright (c) 2026
-// alexastrum, licensed under the MIT License, so that skillup shares the same
-// 79 agent environments and skill directories.
+// Agent catalog adapted from the skl project (MIT License; Copyright (c) 2026 alexastrum).
 package agent
 
 import (
@@ -148,7 +145,7 @@ func StripTerminalEscapes(str string) string {
 				continue
 			}
 			// Intentional divergence: upstream CONTROL_RE (\x0d-\x1a, \x1c-\x1f) leaves a lone ESC (0x1b)
-			// in place; skl also strips it, since a stray ESC can still start a sequence in the
+			// in place; skillup also strips it, since a stray ESC can still start a sequence in the
 			// terminal it is printed to. Kept as the safer behavior.
 			if !dirty {
 				b.Grow(len(s))
@@ -606,7 +603,7 @@ func BuildAgents(env AgentEnv) map[AgentType]AgentConfig {
 			GlobalReadsCanonical:  false,
 			DetectInstalled: func(h, c, w string) bool {
 				rh := resolveH(h)
-				// Intentional divergence: upstream checks only ~/.gemini/antigravity. skl's
+				// Intentional divergence: upstream checks only ~/.gemini/antigravity. The original
 				// AGENTS.md maps Antigravity to both ~/.gemini/config and ~/.gemini/antigravity,
 				// so either directory marks Antigravity as installed.
 				return exists(filepath.Join(rh, ".gemini", "antigravity")) ||
