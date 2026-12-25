@@ -2,6 +2,8 @@ package tui
 
 import (
 	"context"
+	"fmt"
+	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -38,13 +40,26 @@ func syncCmd(opts manager.SyncOptions) tea.Cmd {
 	}
 }
 
-func addInstallCmd(fetched *source.FetchedSource, opts manager.InstallOptions) tea.Cmd {
+func addInstallGroupsCmd(groups []*source.FetchedSource, selected map[int][]string, opts manager.InstallOptions) tea.Cmd {
 	return func() tea.Msg {
-		if fetched != nil {
-			defer fetched.Cleanup()
+		defer func() {
+			for _, g := range groups {
+				if g != nil {
+					g.Cleanup()
+				}
+			}
+		}()
+		var results []manager.InstallResult
+		for gi, g := range groups {
+			names := selected[gi]
+			if g == nil || len(names) == 0 {
+				continue
+			}
+			groupOpts := opts
+			groupOpts.SkillNames = names
+			results = append(results, manager.InstallFetched(context.Background(), g, groupOpts)...)
 		}
-		results := manager.InstallFetched(context.Background(), fetched, opts)
-		if len(opts.Agents) > 0 {
+		if len(selected) > 0 && len(opts.Agents) > 0 {
 			names := make([]string, 0, len(opts.Agents))
 			for _, a := range opts.Agents {
 				names = append(names, string(a))
@@ -69,15 +84,69 @@ func findSearchCmd(query string) tea.Cmd {
 	}
 }
 
-func findFetchCmd(result manager.FoundSkill, cwd string) tea.Cmd {
+func findFetchManyCmd(results []manager.FoundSkill, cwd string) tea.Cmd {
 	return func() tea.Msg {
-		parsed, err := source.ParseSource(result.Source, cwd)
-		if err != nil {
-			return findFetchDoneMsg{err: err}
+		type reqGroup struct {
+			source string
+			names  []string
+			seen   map[string]bool
 		}
-		parsed.SkillName = result.Name
-		fetched, err := source.Fetch(context.Background(), parsed, false)
-		return findFetchDoneMsg{fetched: fetched, err: err}
+		var order []string
+		groups := map[string]*reqGroup{}
+		for _, r := range results {
+			g, ok := groups[r.Source]
+			if !ok {
+				g = &reqGroup{source: r.Source, seen: map[string]bool{}}
+				groups[r.Source] = g
+				order = append(order, r.Source)
+			}
+			if !g.seen[strings.ToLower(r.Name)] {
+				g.seen[strings.ToLower(r.Name)] = true
+				g.names = append(g.names, r.Name)
+			}
+		}
+		var out []*source.FetchedSource
+		cleanupAll := func() {
+			for _, g := range out {
+				if g != nil {
+					g.Cleanup()
+				}
+			}
+		}
+		for _, key := range order {
+			rg := groups[key]
+			parsed, err := source.ParseSource(rg.source, cwd)
+			if err != nil {
+				cleanupAll()
+				return findFetchDoneMsg{err: err}
+			}
+			fetched, err := source.Fetch(context.Background(), parsed, true)
+			if err != nil {
+				cleanupAll()
+				return findFetchDoneMsg{err: err}
+			}
+			var skills []source.FetchedSkill
+			seen := map[string]bool{}
+			for _, s := range fetched.Skills {
+				for _, want := range rg.names {
+					if strings.EqualFold(s.Name, want) || strings.EqualFold(s.Name, agent.SanitizeName(want)) {
+						if !seen[s.Name] {
+							seen[s.Name] = true
+							skills = append(skills, s)
+						}
+					}
+				}
+			}
+			if len(skills) == 0 {
+				fetched.Cleanup()
+				cleanupAll()
+				return findFetchDoneMsg{err: fmt.Errorf("skill not found in %s", rg.source)}
+			}
+			filtered := *fetched
+			filtered.Skills = skills
+			out = append(out, &filtered)
+		}
+		return findFetchDoneMsg{groups: out}
 	}
 }
 

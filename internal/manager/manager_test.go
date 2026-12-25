@@ -1,9 +1,14 @@
 package manager
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/kianooshaz/skillup/internal/agent"
@@ -15,6 +20,7 @@ func setupHome(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
 	agent.RefreshAgents()
@@ -198,5 +204,183 @@ func TestInitSkillAndFind(t *testing.T) {
 	}
 	if _, err := InitSkill("my-skill", cwd); err == nil {
 		t.Fatalf("expected error on existing skill")
+	}
+}
+
+func buildSkillZip(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, content := range files {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestCheckUpdateFromArchiveURL(t *testing.T) {
+	setupHome(t)
+	cwd := t.TempDir()
+	version := "one"
+	zipData := func() []byte {
+		return buildSkillZip(t, map[string]string{
+			"demo/SKILL.md": "---\nname: demo\ndescription: archive skill\n---\n\n" + version,
+		})
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(zipData())
+	}))
+	defer srv.Close()
+	url := srv.URL + "/skill.zip"
+
+	fetched, err := FetchSource(context.Background(), url, cwd, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	results := InstallFetched(context.Background(), fetched, InstallOptions{
+		Cwd: cwd, Agents: []agent.AgentType{agent.AgentUniversal},
+	})
+	fetched.Cleanup()
+	if len(results) != 1 || results[0].Err != nil {
+		t.Fatalf("install failed: %+v", results)
+	}
+
+	// Regression: archive sources are fetched into a temporary directory that
+	// must still exist while the update check hashes it.
+	checked, err := CheckUpdates(context.Background(), CheckOptions{Cwd: cwd}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(checked) != 1 {
+		t.Fatalf("expected one skill, got %+v", checked)
+	}
+	if checked[0].UpdateError != "" {
+		t.Fatalf("unexpected check error: %s", checked[0].UpdateError)
+	}
+	if checked[0].UpdateAvailable {
+		t.Fatalf("expected up to date")
+	}
+
+	version = "two"
+	checked, _ = CheckUpdates(context.Background(), CheckOptions{Cwd: cwd}, nil)
+	if checked[0].UpdateError != "" || !checked[0].UpdateAvailable {
+		t.Fatalf("expected update without error, got %+v", checked[0])
+	}
+	updated := Update(context.Background(), []string{"demo"}, UpdateOptions{Cwd: cwd}, nil)
+	if len(updated) != 1 || updated[0].Err != nil {
+		t.Fatalf("update failed: %+v", updated)
+	}
+	content, _ := os.ReadFile(filepath.Join(cwd, ".agents", "skills", "demo", "SKILL.md"))
+	if !strings.Contains(string(content), "two") {
+		t.Fatalf("update content not applied: %q", content)
+	}
+}
+
+func TestSearchSkillsUseAndConfig(t *testing.T) {
+	setupHome(t)
+	cwd := t.TempDir()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"skills":[{"id":"owner/repo/demo","name":"demo","installs":42,"source":"owner/repo","description":"demo desc"}]}`))
+	}))
+	defer srv.Close()
+	t.Setenv("SKILLS_API_URL", srv.URL)
+	found, err := SearchSkills(context.Background(), "demo", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) != 1 || found[0].Name != "demo" || found[0].Source != "owner/repo" || found[0].Installs != 42 {
+		t.Fatalf("unexpected search results: %+v", found)
+	}
+
+	srcRoot := t.TempDir()
+	skillDir := filepath.Join(srcRoot, "demo")
+	makeSkill(t, skillDir, "demo", "hello prompt")
+	name, content, err := Use(context.Background(), skillDir, cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name != "demo" || !strings.Contains(content, "hello prompt") {
+		t.Fatalf("unexpected use result: name=%q content=%q", name, content)
+	}
+
+	if err := ConfigSet("canonicalDir.project", "./custom-skills"); err != nil {
+		t.Fatal(err)
+	}
+	project, _, err := ConfigGet()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if project != "./custom-skills" {
+		t.Fatalf("unexpected config: %q", project)
+	}
+}
+
+func TestSyncFromNodeModulesAndPackageJSON(t *testing.T) {
+	setupHome(t)
+	cwd := t.TempDir()
+	skillDir := filepath.Join(cwd, "node_modules", "my-pkg", "skills", "synced-skill")
+	makeSkill(t, skillDir, "synced-skill", "from node_modules")
+	if err := os.WriteFile(filepath.Join(cwd, "package.json"), []byte(`{"skills":["npm:my-pkg"]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	results := Sync(context.Background(), SyncOptions{Cwd: cwd, Agents: []agent.AgentType{agent.AgentUniversal}})
+	if len(results) == 0 {
+		t.Fatalf("expected sync results")
+	}
+	for _, r := range results {
+		if r.Err != nil {
+			t.Fatalf("sync error for %s: %v", r.Name, r.Err)
+		}
+	}
+	canonical := filepath.Join(cwd, ".agents", "skills", "synced-skill", "SKILL.md")
+	if _, err := os.Stat(canonical); err != nil {
+		t.Fatalf("synced skill missing: %v", err)
+	}
+	lockFile, err := lock.ReadLocalLock(cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := lockFile.Skills["synced-skill"]; !ok {
+		t.Fatalf("synced skill not recorded in lock: %+v", lockFile)
+	}
+}
+
+func TestRemoveWithAgentFilterKeepsCanonicalWhenStillReferenced(t *testing.T) {
+	setupHome(t)
+	cwd := t.TempDir()
+	srcRoot := t.TempDir()
+	makeSkill(t, filepath.Join(srcRoot, "demo"), "demo", "v1")
+	fetched, err := FetchSource(context.Background(), srcRoot, cwd, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	results := InstallFetched(context.Background(), fetched, InstallOptions{
+		Cwd: cwd, Agents: []agent.AgentType{"claude-code", "windsurf"},
+	})
+	fetched.Cleanup()
+	if len(results) != 1 || results[0].Err != nil {
+		t.Fatalf("install failed: %+v", results)
+	}
+	removed := Remove([]string{"demo"}, RemoveOptions{Cwd: cwd, Agents: []agent.AgentType{"claude-code"}})
+	if len(removed) != 1 || removed[0].Err != nil {
+		t.Fatalf("remove failed: %+v", removed)
+	}
+	if _, err := os.Lstat(filepath.Join(cwd, ".claude", "skills", "demo")); !os.IsNotExist(err) {
+		t.Fatalf("claude link still exists")
+	}
+	if _, err := os.Stat(filepath.Join(cwd, ".agents", "skills", "demo", "SKILL.md")); err != nil {
+		t.Fatalf("canonical should remain after removing only one agent link: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(cwd, ".windsurf", "skills", "demo")); err != nil {
+		t.Fatalf("windsurf link should remain: %v", err)
 	}
 }

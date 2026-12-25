@@ -34,8 +34,10 @@ func (m *Model) addSelectView() string {
 	var b strings.Builder
 	b.WriteString(titleStyle.Render("\n  Select skills to install"))
 	b.WriteString("\n\n")
-	if m.fetched != nil {
-		b.WriteString(fmt.Sprintf("  %s %s\n\n", mutedStyle.Render("Source:"), m.fetched.Source.Raw))
+	if len(m.fetchedGroups) == 1 && m.fetchedGroups[0] != nil {
+		b.WriteString(fmt.Sprintf("  %s %s\n\n", mutedStyle.Render("Source:"), m.fetchedGroups[0].Source.Raw))
+	} else if len(m.fetchedGroups) > 1 {
+		b.WriteString(fmt.Sprintf("  %s %d sources\n\n", mutedStyle.Render("Source:"), len(m.fetchedGroups)))
 	}
 	if len(m.addSkills) == 0 {
 		b.WriteString(dimmedStyle.Render("  No skills found in source.") + "\n")
@@ -43,12 +45,12 @@ func (m *Model) addSelectView() string {
 		h := m.addSkillHeight()
 		end := min(m.addSkillTop+h, len(m.addSkills))
 		for i := m.addSkillTop; i < end; i++ {
-			s := m.addSkills[i]
+			ws := m.addSkills[i]
 			check := checkboxEmpty
-			if m.addSelectedSkills[s.Name] {
+			if m.addSelectedSkills[ws.key] {
 				check = checkboxSelected
 			}
-			line := fmt.Sprintf("  %s %s  %s", check, padRight(s.Name, 30), dimmedStyle.Render(truncate(s.Description, max(m.width-48, 20))))
+			line := fmt.Sprintf("  %s %s  %s", check, padRight(ws.skill.Name, 30), dimmedStyle.Render(truncate(ws.skill.Description, max(m.width-48, 20))))
 			if i == m.addCursor {
 				line = cursorStyle.Render(line)
 			}
@@ -145,14 +147,18 @@ func (m *Model) findView() string {
 	}
 	if len(m.findResults) > 0 {
 		b.WriteString("\n")
-		header := fmt.Sprintf("  %s %s %s", padRight("Skill", 28), padRight("Source", 38), "Installs")
+		header := fmt.Sprintf("  %s %s %s %s", "  ", padRight("Skill", 28), padRight("Source", 38), "Installs")
 		b.WriteString(dimmedStyle.Render(header) + "\n")
 		b.WriteString(dimmedStyle.Render(strings.Repeat("─", max(m.width-4, 50))) + "\n")
 		h := m.findHeight()
 		end := min(m.findTop+h, len(m.findResults))
 		for i := m.findTop; i < end; i++ {
 			r := m.findResults[i]
-			line := fmt.Sprintf("  %s %s %s", padRight(r.Name, 28), padRight(r.Source, 38), fmt.Sprintf("%d", r.Installs))
+			check := checkboxEmpty
+			if m.findSelected[findResultKey(r)] {
+				check = checkboxSelected
+			}
+			line := fmt.Sprintf("  %s %s %s %s", check, padRight(r.Name, 28), padRight(r.Source, 38), fmt.Sprintf("%d", r.Installs))
 			if !m.findFocusInput && i == m.findCursor {
 				line = cursorStyle.Render(line)
 			}
@@ -163,7 +169,10 @@ func (m *Model) findView() string {
 	if m.findFocusInput {
 		b.WriteString("  " + dimmedStyle.Render("Type query  Enter Search  Esc Back"))
 	} else {
-		b.WriteString("  " + dimmedStyle.Render("↑/↓ Navigate  Enter Install  / New search  Esc Back"))
+		if n := len(m.findSelected); n > 0 {
+			b.WriteString(fmt.Sprintf("  %s %d selected\n", accentStyle.Render("●"), n))
+		}
+		b.WriteString("  " + dimmedStyle.Render("↑/↓ Navigate  Space Select  a All  n None  Enter Install  / New search  Esc Back"))
 	}
 	b.WriteString("\n")
 	return appStyle.Render(b.String())

@@ -230,6 +230,7 @@ func (m *Model) handleListKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.findError = ""
 		m.findCursor = 0
 		m.findTop = 0
+		m.findSelected = map[string]bool{}
 		m.screen = screenFind
 	case "N":
 		m.initInput.SetValue("")
@@ -334,23 +335,23 @@ func (m *Model) handleConfirmKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.procTitle = "Syncing skills from node_modules..."
 			return m, syncCmd(opts)
 		case confirmAdd:
-			fetched := m.fetched
+			groups := m.fetchedGroups
 			names := m.selectedAddSkillNames()
+			selectedByGroup := m.selectedWizardSkillsByGroup()
 			agents := m.selectedAddAgents()
 			opts := manager.InstallOptions{
-				Global:     m.wizardGlobal,
-				Cwd:        m.cwd,
-				Agents:     agents,
-				SkillNames: names,
-				Copy:       m.wizardCopy,
+				Global: m.wizardGlobal,
+				Cwd:    m.cwd,
+				Agents: agents,
+				Copy:   m.wizardCopy,
 			}
-			m.fetched = nil
+			m.fetchedGroups = nil
 			m.addSkills = nil
 			m.addSelectedSkills = nil
 			m.screen = screenProcessing
 			m.procKind = procAdd
 			m.procTitle = fmt.Sprintf("Installing %d %s...", len(names), plural(len(names), "skill", "skills"))
-			return m, addInstallCmd(fetched, opts)
+			return m, addInstallGroupsCmd(groups, selectedByGroup, opts)
 		}
 	}
 	return m, nil
@@ -457,16 +458,16 @@ func (m *Model) handleAddSelectKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case keySpace:
 		if m.addCursor >= 0 && m.addCursor < len(m.addSkills) {
-			name := m.addSkills[m.addCursor].Name
-			if m.addSelectedSkills[name] {
-				delete(m.addSelectedSkills, name)
+			key := m.addSkills[m.addCursor].key
+			if m.addSelectedSkills[key] {
+				delete(m.addSelectedSkills, key)
 			} else {
-				m.addSelectedSkills[name] = true
+				m.addSelectedSkills[key] = true
 			}
 		}
 	case keyAll:
 		for _, s := range m.addSkills {
-			m.addSelectedSkills[s.Name] = true
+			m.addSelectedSkills[s.key] = true
 		}
 	case keyNone:
 		m.addSelectedSkills = map[string]bool{}
@@ -603,6 +604,7 @@ func (m *Model) handleFindKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.findSearched = true
 			m.findError = ""
 			m.findResults = nil
+			m.findSelected = map[string]bool{}
 			return m, findSearchCmd(q)
 		}
 		var cmd tea.Cmd
@@ -635,15 +637,42 @@ func (m *Model) handleFindKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.findCursor = min(m.findCursor+m.findHeight(), len(m.findResults)-1)
 		}
 		m.ensureFindVisible()
-	case keyEnter:
-		if m.findCursor < 0 || m.findCursor >= len(m.findResults) {
-			return m, nil
+	case keySpace:
+		if m.findCursor >= 0 && m.findCursor < len(m.findResults) {
+			key := findResultKey(m.findResults[m.findCursor])
+			if m.findSelected[key] {
+				delete(m.findSelected, key)
+			} else {
+				m.findSelected[key] = true
+			}
 		}
-		res := m.findResults[m.findCursor]
+	case "a":
+		for _, r := range m.findResults {
+			m.findSelected[findResultKey(r)] = true
+		}
+	case "n":
+		m.findSelected = map[string]bool{}
+	case keyEnter:
+		var chosen []manager.FoundSkill
+		for _, r := range m.findResults {
+			if m.findSelected[findResultKey(r)] {
+				chosen = append(chosen, r)
+			}
+		}
+		if len(chosen) == 0 {
+			if m.findCursor < 0 || m.findCursor >= len(m.findResults) {
+				return m, nil
+			}
+			chosen = []manager.FoundSkill{m.findResults[m.findCursor]}
+		}
 		m.screen = screenProcessing
 		m.procKind = procFetchFin
-		m.procTitle = fmt.Sprintf("Fetching %s...", res.Name)
-		return m, findFetchCmd(res, m.cwd)
+		if len(chosen) == 1 {
+			m.procTitle = fmt.Sprintf("Fetching %s...", chosen[0].Name)
+		} else {
+			m.procTitle = fmt.Sprintf("Fetching %d skills...", len(chosen))
+		}
+		return m, findFetchManyCmd(chosen, m.cwd)
 	}
 	return m, nil
 }

@@ -49,6 +49,12 @@ const (
 	confirmAdd
 )
 
+type wizardSkill struct {
+	group int
+	skill source.FetchedSkill
+	key   string
+}
+
 type processingKind string
 
 const (
@@ -120,8 +126,8 @@ type Model struct {
 	// Add wizard state.
 	sourceInput       textinput.Model
 	addFullDepth      bool
-	fetched           *source.FetchedSource
-	addSkills         []source.FetchedSkill
+	fetchedGroups     []*source.FetchedSource
+	addSkills         []wizardSkill
 	addSelectedSkills map[string]bool
 	addCursor         int
 	addSkillTop       int
@@ -138,6 +144,7 @@ type Model struct {
 	findInput      textinput.Model
 	findFocusInput bool
 	findResults    []manager.FoundSkill
+	findSelected   map[string]bool
 	findCursor     int
 	findTop        int
 	findSearched   bool
@@ -179,8 +186,8 @@ type findSearchDoneMsg struct {
 	err     error
 }
 type findFetchDoneMsg struct {
-	fetched *source.FetchedSource
-	err     error
+	groups []*source.FetchedSource
+	err    error
 }
 type useDoneMsg struct {
 	name    string
@@ -516,7 +523,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.showDone("Fetch failed", []string{errorStyle.Render(markerError + " " + msg.err.Error())}, false)
 			return m, nil
 		}
-		m.enterAddSelect(msg.fetched)
+		m.enterAddSelect([]*source.FetchedSource{msg.fetched})
 		return m, nil
 	case findSearchDoneMsg:
 		m.findSearching = false
@@ -529,6 +536,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.findError = ""
 			m.findResults = msg.results
 		}
+		m.findSelected = map[string]bool{}
 		m.findCursor = 0
 		m.findTop = 0
 		m.ensureFindVisible()
@@ -538,7 +546,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.showDone("Fetch failed", []string{errorStyle.Render(markerError + " " + msg.err.Error())}, false)
 			return m, nil
 		}
-		m.enterAgentsForFetched(msg.fetched)
+		m.enterAgentsForFetched(msg.groups)
 		return m, nil
 	case useDoneMsg:
 		if msg.err != nil {
@@ -640,40 +648,68 @@ func (m *Model) finishAdd(results []manager.InstallResult) {
 	m.showDone("Add complete", lines, true)
 }
 
-func (m *Model) cancelWizard() {
-	if m.fetched != nil {
-		m.fetched.Cleanup()
-		m.fetched = nil
+func findResultKey(r manager.FoundSkill) string {
+	if r.Slug != "" {
+		return r.Slug
 	}
+	return r.Source + "|" + r.Name
+}
+
+func (m *Model) cancelWizard() {
+	for _, g := range m.fetchedGroups {
+		if g != nil {
+			g.Cleanup()
+		}
+	}
+	m.fetchedGroups = nil
 	m.addSkills = nil
 	m.addSelectedSkills = nil
 }
 
-func (m *Model) enterAddSelect(fetched *source.FetchedSource) {
-	if m.fetched != nil && m.fetched != fetched {
-		m.fetched.Cleanup()
-	}
-	m.fetched = fetched
-	m.addSkills = fetched.Skills
+func (m *Model) buildWizardSkills(groups []*source.FetchedSource) {
+	m.addSkills = nil
 	m.addSelectedSkills = map[string]bool{}
-	for _, s := range fetched.Skills {
-		m.addSelectedSkills[s.Name] = true
+	for gi, g := range groups {
+		if g == nil {
+			continue
+		}
+		for _, s := range g.Skills {
+			key := fmt.Sprintf("%d|%s", gi, s.Name)
+			m.addSkills = append(m.addSkills, wizardSkill{group: gi, skill: s, key: key})
+			m.addSelectedSkills[key] = true
+		}
 	}
+}
+
+func (m *Model) replaceFetchedGroups(groups []*source.FetchedSource) {
+	for _, old := range m.fetchedGroups {
+		if old == nil {
+			continue
+		}
+		keep := false
+		for _, g := range groups {
+			if g == old {
+				keep = true
+				break
+			}
+		}
+		if !keep {
+			old.Cleanup()
+		}
+	}
+	m.fetchedGroups = groups
+	m.buildWizardSkills(groups)
+}
+
+func (m *Model) enterAddSelect(groups []*source.FetchedSource) {
+	m.replaceFetchedGroups(groups)
 	m.addCursor = 0
 	m.addSkillTop = 0
 	m.screen = screenAddSelect
 }
 
-func (m *Model) enterAgentsForFetched(fetched *source.FetchedSource) {
-	if m.fetched != nil && m.fetched != fetched {
-		m.fetched.Cleanup()
-	}
-	m.fetched = fetched
-	m.addSkills = fetched.Skills
-	m.addSelectedSkills = map[string]bool{}
-	for _, s := range fetched.Skills {
-		m.addSelectedSkills[s.Name] = true
-	}
+func (m *Model) enterAgentsForFetched(groups []*source.FetchedSource) {
+	m.replaceFetchedGroups(groups)
 	m.wizardGlobal = m.global
 	m.wizardCopy = false
 	m.addAgentCursor = 0
@@ -697,12 +733,22 @@ func (m *Model) initAddAgentList() {
 // SelectedSkillNames returns currently selected skill names in the add wizard.
 func (m *Model) selectedAddSkillNames() []string {
 	var names []string
-	for _, s := range m.addSkills {
-		if m.addSelectedSkills[s.Name] {
-			names = append(names, s.Name)
+	for _, ws := range m.addSkills {
+		if m.addSelectedSkills[ws.key] {
+			names = append(names, ws.skill.Name)
 		}
 	}
 	return names
+}
+
+func (m *Model) selectedWizardSkillsByGroup() map[int][]string {
+	out := map[int][]string{}
+	for _, ws := range m.addSkills {
+		if m.addSelectedSkills[ws.key] {
+			out[ws.group] = append(out[ws.group], ws.skill.Name)
+		}
+	}
+	return out
 }
 
 func (m *Model) selectedAddAgents() []agent.AgentType {

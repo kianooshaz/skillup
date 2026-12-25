@@ -145,3 +145,65 @@ func TestLockedSkillState(t *testing.T) {
 		t.Fatalf("expected missing, got %q", got)
 	}
 }
+
+func TestLegacyLockMigrationAndExampleHash(t *testing.T) {
+	cwd := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	skillDir := filepath.Join(cwd, ".agents", "skills", "demo")
+	writeSkill(t, skillDir, "demo")
+	legacyHash, err := ComputeLegacySkillFolderHash(skillDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := `{"version":1,"skills":{"demo":{"source":"owner/repo","sourceType":"git","computedHash":"` + legacyHash + `"}}}`
+	if err := os.WriteFile(filepath.Join(cwd, LocalLockFile), []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := ReadLocalLock(cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lock.Version != LocalLockVer {
+		t.Fatalf("expected migrated version %d, got %d", LocalLockVer, lock.Version)
+	}
+	want, _ := ComputeSkillFolderHash(skillDir)
+	if lock.Skills["demo"].ComputedHash != want {
+		t.Fatalf("expected migrated v2 hash %q, got %q", want, lock.Skills["demo"].ComputedHash)
+	}
+	if got := GetLockedSkillState(skillDir, lock.Skills["demo"].ComputedHash); got != "tracked" {
+		t.Fatalf("expected tracked after migration, got %q", got)
+	}
+}
+
+func TestExampleSkillHashMatchesLock(t *testing.T) {
+	dir := filepath.Join("..", "..", "example", ".agents", "skills", "hello-skill")
+	h, err := ComputeSkillFolderHash(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "529c4ccfdf01c373d126e3baa7143efea1cf0b293d93b00e2ec3b9c626d68ae8"
+	if h != want {
+		t.Fatalf("example hash changed: got %s want %s", h, want)
+	}
+}
+
+func TestConfigRoundTrip(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
+	if err := SetConfigKey("canonicalDir.project", "./custom"); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetConfigKey("canonicalDir.global", "~/global-skills"); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.CanonicalDir.Project != "./custom" || cfg.CanonicalDir.Global != "~/global-skills" {
+		t.Fatalf("unexpected config: %+v", cfg)
+	}
+	if err := SetConfigKey("unknown", "x"); err == nil {
+		t.Fatalf("expected unknown key error")
+	}
+}

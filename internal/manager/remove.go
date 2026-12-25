@@ -38,39 +38,25 @@ func Remove(names []string, opts RemoveOptions) []RemoveResult {
 		canonical := filepath.Join(canonicalBase, name)
 
 		if len(opts.Agents) > 0 {
+			removeCanonical := false
 			for _, a := range opts.Agents {
 				if _, ok := agent.Agents[a]; !ok {
 					continue
 				}
 				base := agent.GetAgentBaseDir(a, global, cwd, "")
-				if base == "" || filepath.Clean(base) == filepath.Clean(canonicalBase) {
+				if base == "" {
+					continue
+				}
+				if filepath.Clean(base) == filepath.Clean(canonicalBase) {
+					// Universal/read-canonical agents use the canonical copy directly.
+					removeCanonical = true
 					continue
 				}
 				removePath(filepath.Join(base, name))
 			}
-			// If no other agent still references the canonical copy, remove it.
-			stillReferenced := false
-			for _, a := range agent.AllAgentTypes {
-				if a == agent.AgentUniversal {
-					continue
-				}
-				cfg, ok := agent.Agents[a]
-				if !ok {
-					continue
-				}
-				if global && cfg.GlobalSkillsDir == "" {
-					continue
-				}
-				base := agent.GetAgentBaseDir(a, global, cwd, "")
-				if base == "" || filepath.Clean(base) == filepath.Clean(canonicalBase) {
-					continue
-				}
-				if _, err := os.Lstat(filepath.Join(base, name)); err == nil {
-					stillReferenced = true
-					break
-				}
-			}
-			if stillReferenced {
+			if !removeCanonical {
+				// Removing only specific agent links keeps the canonical copy and
+				// lock entry intact.
 				results = append(results, res)
 				continue
 			}

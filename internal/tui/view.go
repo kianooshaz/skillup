@@ -366,8 +366,15 @@ func (m *Model) confirmView() string {
 		b.WriteString("\n")
 	}
 	if m.confirmKind == confirmAdd {
-		if m.fetched != nil {
-			b.WriteString("  " + mutedStyle.Render("Source: ") + m.fetched.Source.Raw + "\n")
+		if len(m.fetchedGroups) == 1 && m.fetchedGroups[0] != nil {
+			b.WriteString("  " + mutedStyle.Render("Source: ") + m.fetchedGroups[0].Source.Raw + "\n")
+		} else if len(m.fetchedGroups) > 1 {
+			b.WriteString("  " + mutedStyle.Render("Sources:") + "\n")
+			for _, g := range m.fetchedGroups {
+				if g != nil {
+					b.WriteString("    " + dimmedStyle.Render("• ") + g.Source.Raw + "\n")
+				}
+			}
 		}
 		b.WriteString("  " + mutedStyle.Render("Skills: ") + strings.Join(m.confirmNames, ", ") + "\n")
 		agents := m.selectedAddAgents()

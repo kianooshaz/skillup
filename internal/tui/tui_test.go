@@ -1,7 +1,12 @@
 package tui
 
 import (
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -106,5 +111,234 @@ func TestFindViewAndConfirmViewRender(t *testing.T) {
 	m.confirmMessage = "Remove 1 selected skill?"
 	if v := m.View(); !strings.Contains(v, "alpha") || !strings.Contains(v, "Confirm") {
 		t.Fatalf("unexpected confirm view:\n%s", v)
+	}
+}
+
+func setupTUIHome(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
+	agent.RefreshAgents()
+	t.Cleanup(func() { agent.RefreshAgents() })
+	return home
+}
+
+func writeTUISkill(t *testing.T, dir, name string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	content := "---\nname: " + name + "\ndescription: " + name + " skill\n---\n\nbody\n"
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func sendRune(t *testing.T, m *Model, r rune) tea.Cmd {
+	t.Helper()
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+	return cmd
+}
+
+func sendKey(t *testing.T, m *Model, k tea.KeyType) tea.Cmd {
+	t.Helper()
+	_, cmd := m.Update(tea.KeyMsg{Type: k})
+	return cmd
+}
+
+func TestAddWizardFullFlow(t *testing.T) {
+	setupTUIHome(t)
+	cwd := t.TempDir()
+	srcRoot := t.TempDir()
+	writeTUISkill(t, filepath.Join(srcRoot, "demo"), "demo")
+
+	m := NewModel(Options{Cwd: cwd, NoCheck: true})
+	m.width = 120
+	m.height = 30
+	m.screen = screenList
+
+	sendRune(t, m, '+')
+	if m.screen != screenAddSource {
+		t.Fatalf("expected add source screen, got %v", m.screen)
+	}
+	m.sourceInput.SetValue(srcRoot)
+	cmd := sendKey(t, m, tea.KeyEnter)
+	if cmd == nil {
+		t.Fatalf("expected fetch command")
+	}
+	msg := cmd()
+	if done, ok := msg.(addFetchDoneMsg); ok && done.err != nil {
+		t.Fatalf("fetch failed: %v", done.err)
+	}
+	m.Update(msg)
+	if m.screen != screenAddSelect {
+		t.Fatalf("expected add select screen, got %v", m.screen)
+	}
+	if len(m.addSkills) != 1 || m.addSkills[0].skill.Name != "demo" {
+		t.Fatalf("unexpected fetched skills: %+v", m.addSkills)
+	}
+	sendKey(t, m, tea.KeyEnter)
+	if m.screen != screenAddAgents {
+		t.Fatalf("expected agents screen, got %v", m.screen)
+	}
+	sendKey(t, m, tea.KeyEnter)
+	if m.screen != screenConfirm {
+		t.Fatalf("expected confirm screen, got %v", m.screen)
+	}
+	cmd = sendKey(t, m, tea.KeyEnter)
+	if cmd == nil {
+		t.Fatalf("expected install command")
+	}
+	msg = cmd()
+	m.Update(msg)
+	if m.screen != screenDone {
+		t.Fatalf("expected done screen, got %v", m.screen)
+	}
+	view := m.View()
+	if !strings.Contains(view, "Add complete") || !strings.Contains(view, "demo installed") {
+		t.Fatalf("unexpected done view:\n%s", view)
+	}
+	if _, err := os.Stat(filepath.Join(cwd, ".agents", "skills", "demo", "SKILL.md")); err != nil {
+		t.Fatalf("installed skill missing: %v", err)
+	}
+}
+
+func TestFindFlowThroughSearchAndFetch(t *testing.T) {
+	setupTUIHome(t)
+	cwd := t.TempDir()
+	srcRoot := t.TempDir()
+	writeTUISkill(t, filepath.Join(srcRoot, "demo"), "demo")
+	payload, _ := json.Marshal(map[string]any{
+		"skills": []map[string]any{{
+			"id": "owner/repo/demo", "name": "demo", "installs": 7, "source": srcRoot,
+		}},
+	})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(payload)
+	}))
+	defer srv.Close()
+	t.Setenv("SKILLS_API_URL", srv.URL)
+
+	m := NewModel(Options{Cwd: cwd, NoCheck: true})
+	m.width = 100
+	m.height = 24
+	m.screen = screenList
+
+	sendRune(t, m, 'f')
+	if m.screen != screenFind || !m.findFocusInput {
+		t.Fatalf("expected find input screen")
+	}
+	m.findInput.SetValue("demo")
+	cmd := sendKey(t, m, tea.KeyEnter)
+	if cmd == nil {
+		t.Fatalf("expected search command")
+	}
+	msg := cmd()
+	m.Update(msg)
+	if len(m.findResults) != 1 || m.findResults[0].Name != "demo" || m.findFocusInput {
+		t.Fatalf("unexpected find results: %+v", m.findResults)
+	}
+	view := m.View()
+	if !strings.Contains(view, "demo") || !strings.Contains(view, "7") {
+		t.Fatalf("unexpected find view:\n%s", view)
+	}
+	cmd = sendKey(t, m, tea.KeyEnter)
+	if cmd == nil {
+		t.Fatalf("expected fetch command")
+	}
+	msg = cmd()
+	m.Update(msg)
+	if m.screen != screenAddAgents {
+		t.Fatalf("expected agents screen after find fetch, got %v", m.screen)
+	}
+	if len(m.fetchedGroups) != 1 || len(m.fetchedGroups[0].Skills) != 1 || m.fetchedGroups[0].Skills[0].Name != "demo" {
+		t.Fatalf("unexpected fetched result: %+v", m.fetchedGroups)
+	}
+	m.cancelWizard()
+}
+
+func TestRemoveConfirmCancelAndConfirm(t *testing.T) {
+	setupTUIHome(t)
+	m := NewModel(Options{Cwd: t.TempDir(), NoCheck: true})
+	m.width = 100
+	m.height = 24
+	m.items = []skill.InstalledSkill{{Name: "demo", Scope: "project", Locked: true}}
+	m.rebuildVisible()
+	m.screen = screenList
+	m.selected["demo"] = true
+
+	sendRune(t, m, 'x')
+	if m.screen != screenConfirm || m.confirmKind != confirmRemove {
+		t.Fatalf("expected remove confirm screen")
+	}
+	sendKey(t, m, tea.KeyEsc)
+	if m.screen != screenList {
+		t.Fatalf("expected back to list after cancel")
+	}
+	sendRune(t, m, 'x')
+	cmd := sendKey(t, m, tea.KeyEnter)
+	if m.screen != screenProcessing || m.confirmKind != confirmRemove || cmd == nil {
+		t.Fatalf("expected processing screen with command")
+	}
+	msg := cmd()
+	if _, ok := msg.(removeDoneMsg); !ok {
+		t.Fatalf("expected removeDoneMsg, got %T", msg)
+	}
+}
+
+func TestFindMultiSelectAcrossSources(t *testing.T) {
+	setupTUIHome(t)
+	cwd := t.TempDir()
+	srcA := t.TempDir()
+	srcB := t.TempDir()
+	writeTUISkill(t, filepath.Join(srcA, "alpha"), "alpha")
+	writeTUISkill(t, filepath.Join(srcB, "beta"), "beta")
+
+	m := NewModel(Options{Cwd: cwd, NoCheck: true})
+	m.width = 100
+	m.height = 24
+	m.screen = screenFind
+	m.findFocusInput = false
+	m.findResults = []manager.FoundSkill{
+		{Name: "alpha", Source: srcA, Slug: "src-a/alpha"},
+		{Name: "beta", Source: srcB, Slug: "src-b/beta"},
+	}
+	m.findSelected = map[string]bool{}
+
+	sendKey(t, m, tea.KeySpace)
+	sendKey(t, m, tea.KeyDown)
+	sendKey(t, m, tea.KeySpace)
+	if len(m.findSelected) != 2 {
+		t.Fatalf("expected 2 selected find results, got %+v", m.findSelected)
+	}
+	view := m.View()
+	if !strings.Contains(view, "2 selected") {
+		t.Fatalf("expected selected count in view:\n%s", view)
+	}
+	cmd := sendKey(t, m, tea.KeyEnter)
+	if cmd == nil {
+		t.Fatalf("expected fetch command")
+	}
+	msg := cmd()
+	if done, ok := msg.(findFetchDoneMsg); ok && done.err != nil {
+		t.Fatalf("fetch failed: %v", done.err)
+	}
+	m.Update(msg)
+	if m.screen != screenAddAgents {
+		t.Fatalf("expected agents screen, got %v", m.screen)
+	}
+	if len(m.fetchedGroups) != 2 {
+		t.Fatalf("expected 2 fetched groups, got %d", len(m.fetchedGroups))
+	}
+	if len(m.addSkills) != 2 {
+		t.Fatalf("expected 2 wizard skills, got %d", len(m.addSkills))
+	}
+	m.cancelWizard()
+	if len(m.fetchedGroups) != 0 {
+		t.Fatalf("wizard not cleaned up")
 	}
 }
