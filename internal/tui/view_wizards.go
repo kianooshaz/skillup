@@ -154,18 +154,37 @@ func (m *Model) findView() string {
 	}
 	if len(m.findResults) > 0 {
 		b.WriteString("\n")
-		header := fmt.Sprintf("  %s %s %s %s", "  ", padRight("Skill", 28), padRight("Source", 38), "Installs")
+		header := fmt.Sprintf("  %s %s %s %s", "  ", padRight("Skill", 28), padRight("Source", 38), padRight("Installs", 8))
 		b.WriteString(dimmedStyle.Render(header) + "\n")
 		b.WriteString(dimmedStyle.Render(strings.Repeat("─", max(m.width-4, 50))) + "\n")
 		h := m.findHeight()
 		end := min(m.findTop+h, len(m.findResults))
 		for i := m.findTop; i < end; i++ {
 			r := m.findResults[i]
+			installed := m.isFindInstalled(r)
 			check := checkboxEmpty
-			if m.findSelected[findResultKey(r)] {
+			if installed {
+				check = successStyle.Render(markerSuccess)
+			} else if m.findSelected[findResultKey(r)] {
 				check = checkboxSelected
 			}
-			line := fmt.Sprintf("  %s %s %s %s", check, padRight(r.Name, 28), padRight(r.Source, 38), compactCount(r.Installs))
+			nameCell := padRight(r.Name, 28)
+			sourceCell := padRight(r.Source, 38)
+			countCell := fmt.Sprintf("%-8s", compactCount(r.Installs))
+			if installed {
+				line := fmt.Sprintf("  %s %s %s %s %s",
+					check,
+					mutedStyle.Render(nameCell),
+					mutedStyle.Render(sourceCell),
+					mutedStyle.Render(countCell),
+					successStyle.Render("installed"))
+				if !m.findFocusInput && i == m.findCursor {
+					line = cursorStyle.Render(line)
+				}
+				b.WriteString(line + "\n")
+				continue
+			}
+			line := fmt.Sprintf("  %s %s %s %s", check, nameCell, sourceCell, countCell)
 			if !m.findFocusInput && i == m.findCursor {
 				line = cursorStyle.Render(line)
 			}
@@ -258,4 +277,47 @@ func compactCount(n int) string {
 	default:
 		return fmt.Sprintf("%d", n)
 	}
+}
+
+func (m *Model) sourcesView() string {
+	var b strings.Builder
+	b.WriteString(titleStyle.Render("\n  Popular sources on skills.sh"))
+	b.WriteString("\n\n")
+	b.WriteString("  " + dimmedStyle.Render("Sources ranked by total installs of their skills") + "\n")
+	if m.sourcesSearching {
+		b.WriteString("\n  " + m.spinner.View() + " " + dimmedStyle.Render("Loading popular sources...") + "\n")
+	}
+	if m.sourcesError != "" {
+		b.WriteString("\n  " + errorStyle.Render(markerError+" "+m.sourcesError) + "\n")
+	}
+	if len(m.sourcesResults) > 0 {
+		b.WriteString("\n")
+		header := fmt.Sprintf("  %s %s %s %s", "  ", padRight("Source", 40), padRight("Skills", 8), padRight("Installs", 9))
+		b.WriteString(dimmedStyle.Render(header) + "\n")
+		b.WriteString(dimmedStyle.Render(strings.Repeat("─", max(m.width-4, 50))) + "\n")
+		h := m.sourcesHeight()
+		end := min(m.sourcesTop+h, len(m.sourcesResults))
+		for i := m.sourcesTop; i < end; i++ {
+			r := m.sourcesResults[i]
+			check := checkboxEmpty
+			if m.sourcesSelected[r.Source] {
+				check = checkboxSelected
+			}
+			line := fmt.Sprintf("  %s %s %s %s",
+				check,
+				padRight(r.Source, 40),
+				padRight(fmt.Sprintf("%d", r.Skills), 8),
+				compactCount(r.Installs))
+			if i == m.sourcesCursor {
+				line = cursorStyle.Render(line)
+			}
+			b.WriteString(line + "\n")
+		}
+	}
+	b.WriteString("\n")
+	if n := len(m.sourcesSelected); n > 0 {
+		b.WriteString(fmt.Sprintf("  %s %d %s selected\n", accentStyle.Render("●"), n, plural(n, "source", "sources")))
+	}
+	b.WriteString("  " + dimmedStyle.Render("↑/↓ Navigate  Space Select  a All  n None  Enter Install  r Refresh  Esc Back") + "\n")
+	return appStyle.Render(b.String())
 }

@@ -53,7 +53,8 @@ Flags:
 | `Enter` | Update selected skills |
 | `x` | Remove selected skills |
 | `+` | Add skills from a source |
-| `f` | Find skills on skills.sh |
+| `f` | Find skills on skills.sh (shows popular skills by default) |
+| `S` | Browse popular sources on skills.sh |
 | `Tab` / `g` | Switch project/global scope |
 | `i` | Restore skills from the scope lockfile |
 | `y` | Sync skills shipped by `node_modules` / `package.json` |
@@ -74,7 +75,8 @@ Flags:
 - Shows per-skill details: status, path, canonical path, source, source type, install mode, linked agents, description and `SKILL.md` content.
 - Adds skills through a wizard: enter a source, optionally search all subdirectories, pick skills, pick agents, choose scope and symlink/copy mode, then confirm.
 - Supports local folders, `owner/repo` shorthands, GitHub/GitLab tree URLs, generic git URLs, direct `SKILL.md` URLs, `.zip`/`.tar.gz` archives and `.well-known` discovery indexes.
-- Searches skills.sh from inside the TUI and installs a result directly.
+- Searches skills.sh from inside the TUI and installs one or more results directly; already-installed skills are marked and cannot be selected again.
+- Shows a popular-sources screen ranked by total installs, where selecting a source installs the whole source through the skill picker.
 - Selects and updates skills, removes skills with confirmation, and restores missing or deleted skills from lockfiles.
 - Creates new skill templates, edits canonical directory configuration, fetches a skill prompt without installing, and syncs skills from `node_modules` or a `package.json` `skills` field.
 - Isolates per-skill failures and reports them on the failed-checks screen or the result screen without stopping the rest of the run.

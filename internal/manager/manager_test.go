@@ -411,3 +411,28 @@ func TestPopularSkillsParsesHomepage(t *testing.T) {
 		t.Fatalf("unexpected second result: %+v", results[1])
 	}
 }
+
+func TestPopularSourcesAggregates(t *testing.T) {
+	setupHome(t)
+	html := `<a href="/a/one/s1"> 1 s1 a/one <svg><path d="M0 0"/></svg> 100K </a>
+<a href="/a/one/s2"> 2 s2 a/one <svg><path d="M0 0"/></svg> 50K </a>
+<a href="/b/two/s3"> 3 s3 b/two <svg><path d="M0 0"/></svg> 80K </a>`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(html))
+	}))
+	defer srv.Close()
+	t.Setenv("SKILLS_API_URL", srv.URL)
+	sources, err := PopularSources(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sources) != 2 {
+		t.Fatalf("expected 2 sources, got %+v", sources)
+	}
+	if sources[0].Source != "a/one" || sources[0].Skills != 2 || sources[0].Installs != 150_000 {
+		t.Fatalf("unexpected first source: %+v", sources[0])
+	}
+	if sources[1].Source != "b/two" || sources[1].Skills != 1 || sources[1].Installs != 80_000 {
+		t.Fatalf("unexpected second source: %+v", sources[1])
+	}
+}

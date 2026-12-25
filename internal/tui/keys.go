@@ -68,6 +68,8 @@ func (m *Model) handleKeyMsg(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleConfigKey(msg)
 	case screenUse:
 		return m.handleUseKey(msg)
+	case screenSources:
+		return m.handleSourcesKey(msg)
 	}
 	return m, nil
 }
@@ -221,6 +223,7 @@ func (m *Model) handleListKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.addFullDepth = false
 		m.screen = screenAddSource
 	case "f":
+		m.refreshFindInstalled()
 		m.findInput.SetValue("")
 		m.findInput.Focus()
 		m.findFocusInput = true
@@ -234,6 +237,15 @@ func (m *Model) handleListKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.findSelected = map[string]bool{}
 		m.screen = screenFind
 		return m, findPopularCmd()
+	case "S":
+		m.sourcesResults = nil
+		m.sourcesSelected = map[string]bool{}
+		m.sourcesCursor = 0
+		m.sourcesTop = 0
+		m.sourcesError = ""
+		m.sourcesSearching = true
+		m.screen = screenSources
+		return m, sourcesCmd()
 	case "N":
 		m.initInput.SetValue("")
 		m.initInput.Focus()
@@ -652,7 +664,12 @@ func (m *Model) handleFindKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.ensureFindVisible()
 	case keySpace:
 		if m.findCursor >= 0 && m.findCursor < len(m.findResults) {
-			key := findResultKey(m.findResults[m.findCursor])
+			r := m.findResults[m.findCursor]
+			if m.isFindInstalled(r) {
+				m.setStatus(r.Name+" is already installed.", false)
+				return m, nil
+			}
+			key := findResultKey(r)
 			if m.findSelected[key] {
 				delete(m.findSelected, key)
 			} else {
@@ -661,7 +678,9 @@ func (m *Model) handleFindKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "a":
 		for _, r := range m.findResults {
-			m.findSelected[findResultKey(r)] = true
+			if !m.isFindInstalled(r) {
+				m.findSelected[findResultKey(r)] = true
+			}
 		}
 	case "n":
 		m.findSelected = map[string]bool{}
@@ -676,7 +695,12 @@ func (m *Model) handleFindKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			if m.findCursor < 0 || m.findCursor >= len(m.findResults) {
 				return m, nil
 			}
-			chosen = []manager.FoundSkill{m.findResults[m.findCursor]}
+			current := m.findResults[m.findCursor]
+			if m.isFindInstalled(current) {
+				m.setStatus(current.Name+" is already installed.", false)
+				return m, nil
+			}
+			chosen = []manager.FoundSkill{current}
 		}
 		m.screen = screenProcessing
 		m.procKind = procFetchFin
@@ -686,6 +710,95 @@ func (m *Model) handleFindKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.procTitle = fmt.Sprintf("Fetching %d skills...", len(chosen))
 		}
 		return m, findFetchManyCmd(chosen, m.cwd)
+	}
+	return m, nil
+}
+
+func (m *Model) sourcesHeight() int {
+	h := m.height - 12
+	if h < 4 {
+		h = 4
+	}
+	return h
+}
+
+func (m *Model) ensureSourcesVisible() {
+	h := m.sourcesHeight()
+	if m.sourcesCursor < m.sourcesTop {
+		m.sourcesTop = m.sourcesCursor
+	}
+	if m.sourcesCursor >= m.sourcesTop+h {
+		m.sourcesTop = m.sourcesCursor - h + 1
+	}
+	if m.sourcesTop < 0 {
+		m.sourcesTop = 0
+	}
+	maxTop := max(len(m.sourcesResults)-h, 0)
+	if m.sourcesTop > maxTop {
+		m.sourcesTop = maxTop
+	}
+}
+
+func (m *Model) handleSourcesKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case keyCtrlC:
+		return m, tea.Quit
+	case keyQuit, keyEsc:
+		m.screen = screenList
+	case "r":
+		m.sourcesSearching = true
+		m.sourcesError = ""
+		return m, sourcesCmd()
+	case keyUp, keyK:
+		if m.sourcesCursor > 0 {
+			m.sourcesCursor--
+			m.ensureSourcesVisible()
+		}
+	case keyDown, keyJ:
+		if m.sourcesCursor < len(m.sourcesResults)-1 {
+			m.sourcesCursor++
+			m.ensureSourcesVisible()
+		}
+	case "pgup":
+		m.sourcesCursor = max(m.sourcesCursor-m.sourcesHeight(), 0)
+		m.ensureSourcesVisible()
+	case "pgdown":
+		if len(m.sourcesResults) > 0 {
+			m.sourcesCursor = min(m.sourcesCursor+m.sourcesHeight(), len(m.sourcesResults)-1)
+		}
+		m.ensureSourcesVisible()
+	case keySpace:
+		if m.sourcesCursor >= 0 && m.sourcesCursor < len(m.sourcesResults) {
+			src := m.sourcesResults[m.sourcesCursor].Source
+			if m.sourcesSelected[src] {
+				delete(m.sourcesSelected, src)
+			} else {
+				m.sourcesSelected[src] = true
+			}
+		}
+	case keyAll:
+		for _, r := range m.sourcesResults {
+			m.sourcesSelected[r.Source] = true
+		}
+	case keyNone:
+		m.sourcesSelected = map[string]bool{}
+	case keyEnter:
+		var chosen []manager.PopularSource
+		for _, r := range m.sourcesResults {
+			if m.sourcesSelected[r.Source] {
+				chosen = append(chosen, r)
+			}
+		}
+		if len(chosen) == 0 {
+			if m.sourcesCursor < 0 || m.sourcesCursor >= len(m.sourcesResults) {
+				return m, nil
+			}
+			chosen = []manager.PopularSource{m.sourcesResults[m.sourcesCursor]}
+		}
+		m.screen = screenProcessing
+		m.procKind = procSources
+		m.procTitle = fmt.Sprintf("Fetching %d %s...", len(chosen), plural(len(chosen), "source", "sources"))
+		return m, fetchSourcesCmd(chosen, m.cwd)
 	}
 	return m, nil
 }

@@ -36,6 +36,7 @@ const (
 	screenConfig
 	screenUse
 	screenUseResult
+	screenSources
 )
 
 type confirmKind int
@@ -69,6 +70,7 @@ const (
 	procUse      processingKind = "use"
 	procInit     processingKind = "init"
 	procConfig   processingKind = "config"
+	procSources  processingKind = "sources"
 )
 
 // Options configures the TUI model.
@@ -145,12 +147,21 @@ type Model struct {
 	findFocusInput bool
 	findResults    []manager.FoundSkill
 	findSelected   map[string]bool
+	findInstalled  map[string]bool
 	findCursor     int
 	findTop        int
 	findSearched   bool
 	findSearching  bool
 	findPopular    bool
 	findError      string
+
+	// Sources screen state.
+	sourcesResults   []manager.PopularSource
+	sourcesSelected  map[string]bool
+	sourcesCursor    int
+	sourcesTop       int
+	sourcesSearching bool
+	sourcesError     string
 
 	// Init/config/use state.
 	initInput       textinput.Model
@@ -189,6 +200,14 @@ type findSearchDoneMsg struct {
 type findPopularDoneMsg struct {
 	results []manager.FoundSkill
 	err     error
+}
+type sourcesDoneMsg struct {
+	results []manager.PopularSource
+	err     error
+}
+type sourcesFetchDoneMsg struct {
+	groups []*source.FetchedSource
+	err    error
 }
 type findFetchDoneMsg struct {
 	groups []*source.FetchedSource
@@ -563,6 +582,29 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.findCursor = 0
 		m.findTop = 0
 		return m, nil
+	case sourcesDoneMsg:
+		if m.screen != screenSources {
+			return m, nil
+		}
+		m.sourcesSearching = false
+		if msg.err != nil {
+			m.sourcesError = msg.err.Error()
+			m.sourcesResults = nil
+		} else {
+			m.sourcesError = ""
+			m.sourcesResults = msg.results
+		}
+		m.sourcesSelected = map[string]bool{}
+		m.sourcesCursor = 0
+		m.sourcesTop = 0
+		return m, nil
+	case sourcesFetchDoneMsg:
+		if msg.err != nil {
+			m.showDone("Fetch failed", []string{errorStyle.Render(markerError + " " + msg.err.Error())}, false)
+			return m, nil
+		}
+		m.enterAddSelect(msg.groups)
+		return m, nil
 	case findFetchDoneMsg:
 		if msg.err != nil {
 			m.showDone("Fetch failed", []string{errorStyle.Render(markerError + " " + msg.err.Error())}, false)
@@ -668,6 +710,34 @@ func (m *Model) finishAdd(results []manager.InstallResult) {
 		lines = []string{dimmedStyle.Render("Nothing to do.")}
 	}
 	m.showDone("Add complete", lines, true)
+}
+
+func (m *Model) refreshFindInstalled() {
+	installed := map[string]bool{}
+	for _, it := range m.items {
+		if !it.Missing {
+			installed[strings.ToLower(it.Name)] = true
+		}
+	}
+	for _, global := range []bool{false, true} {
+		items, err := skill.ListInstalled(skill.ListOptions{Global: global, Cwd: m.cwd})
+		if err != nil {
+			continue
+		}
+		for _, it := range items {
+			if !it.Missing {
+				installed[strings.ToLower(it.Name)] = true
+			}
+		}
+	}
+	m.findInstalled = installed
+}
+
+func (m *Model) isFindInstalled(r manager.FoundSkill) bool {
+	if m.findInstalled == nil {
+		return false
+	}
+	return m.findInstalled[strings.ToLower(agent.SanitizeName(r.Name))]
 }
 
 func findResultKey(r manager.FoundSkill) string {

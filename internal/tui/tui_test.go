@@ -383,3 +383,97 @@ func TestFindShowsPopularSkillsByDefault(t *testing.T) {
 		t.Fatalf("expected selected popular result, got %+v", m.findSelected)
 	}
 }
+
+func TestFindMarksInstalledAndBlocksSelection(t *testing.T) {
+	home := setupTUIHome(t)
+	cwd := t.TempDir()
+	writeTUISkill(t, filepath.Join(home, ".agents", "skills", "find-skills"), "find-skills")
+
+	m := NewModel(Options{Cwd: cwd, NoCheck: true})
+	m.width = 110
+	m.height = 24
+	m.screen = screenFind
+	m.findFocusInput = false
+	m.findResults = []manager.FoundSkill{
+		{Name: "find-skills", Source: "vercel-labs/skills", Slug: "vercel-labs/skills/find-skills", Installs: 4_900_000},
+		{Name: "grill-me", Source: "mattpocock/skills", Slug: "mattpocock/skills/grill-me", Installs: 1_800_000},
+	}
+	m.findSelected = map[string]bool{}
+	m.refreshFindInstalled()
+
+	view := m.View()
+	if !strings.Contains(view, "installed") || !strings.Contains(view, "✓") {
+		t.Fatalf("expected installed marker in view:\n%s", view)
+	}
+	// Selecting the already-installed row must be ignored.
+	sendKey(t, m, tea.KeySpace)
+	if len(m.findSelected) != 0 {
+		t.Fatalf("installed skill should not be selectable: %+v", m.findSelected)
+	}
+	// Select all only picks non-installed rows.
+	sendRune(t, m, 'a')
+	if len(m.findSelected) != 1 || !m.findSelected["mattpocock/skills/grill-me"] {
+		t.Fatalf("expected only non-installed skill selected: %+v", m.findSelected)
+	}
+	// Pressing Enter on the installed row does not start a fetch.
+	m.findSelected = map[string]bool{}
+	m.findCursor = 0
+	if cmd := sendKey(t, m, tea.KeyEnter); cmd != nil {
+		t.Fatalf("installed skill should not trigger fetch")
+	}
+}
+
+func TestSourcesScreenSelectsAndFetchesWholeSource(t *testing.T) {
+	setupTUIHome(t)
+	cwd := t.TempDir()
+	srcRoot := t.TempDir()
+	writeTUISkill(t, filepath.Join(srcRoot, "one"), "one")
+	writeTUISkill(t, filepath.Join(srcRoot, "two"), "two")
+
+	m := NewModel(Options{Cwd: cwd, NoCheck: true})
+	m.width = 110
+	m.height = 24
+	m.screen = screenList
+	cmd := sendRune(t, m, 'S')
+	if cmd == nil || m.screen != screenSources || !m.sourcesSearching {
+		t.Fatalf("expected sources screen loading")
+	}
+	msg := cmd()
+	if _, ok := msg.(sourcesDoneMsg); !ok {
+		t.Fatalf("expected sourcesDoneMsg, got %T", msg)
+	}
+	m.Update(sourcesDoneMsg{results: []manager.PopularSource{
+		{Source: srcRoot, Skills: 2, Installs: 150_000},
+		{Source: "other/repo", Skills: 1, Installs: 80_000},
+	}})
+	if m.sourcesSearching || len(m.sourcesResults) != 2 {
+		t.Fatalf("unexpected sources state: %+v", m.sourcesResults)
+	}
+	view := m.View()
+	if !strings.Contains(view, "Popular sources") || !strings.Contains(view, "150.0K") {
+		t.Fatalf("unexpected sources view:\n%s", view)
+	}
+	sendKey(t, m, tea.KeySpace)
+	if !m.sourcesSelected[srcRoot] {
+		t.Fatalf("source not selected")
+	}
+	cmd = sendKey(t, m, tea.KeyEnter)
+	if cmd == nil {
+		t.Fatalf("expected fetch command")
+	}
+	msg = cmd()
+	if done, ok := msg.(sourcesFetchDoneMsg); ok && done.err != nil {
+		t.Fatalf("fetch failed: %v", done.err)
+	}
+	m.Update(msg)
+	if m.screen != screenAddSelect {
+		t.Fatalf("expected add select screen, got %v", m.screen)
+	}
+	if len(m.addSkills) != 2 {
+		t.Fatalf("expected all 2 source skills, got %d", len(m.addSkills))
+	}
+	if len(m.selectedAddSkillNames()) != 2 {
+		t.Fatalf("expected whole source preselected, got %v", m.selectedAddSkillNames())
+	}
+	m.cancelWizard()
+}

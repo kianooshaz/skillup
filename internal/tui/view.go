@@ -50,6 +50,8 @@ func (m *Model) View() string {
 		return m.useView()
 	case screenUseResult:
 		return m.useResultView()
+	case screenSources:
+		return m.sourcesView()
 	}
 	return ""
 }
@@ -147,7 +149,7 @@ func (m *Model) listView() string {
 	} else {
 		b.WriteString(dimmedStyle.Render("↑/↓ Navigate  Space Select  / Search  d Details  Enter Update  x Remove  + Add  f Find"))
 		b.WriteString("\n  ")
-		b.WriteString(dimmedStyle.Render("Tab Scope  i Restore  y Sync  N Init  c Config  u Use  ? Help  q Quit"))
+		b.WriteString(dimmedStyle.Render("Tab Scope  S Sources  i Restore  y Sync  N Init  c Config  u Use  ? Help  q Quit"))
 	}
 	b.WriteString("\n")
 	return appStyle.Render(b.String())
@@ -421,6 +423,7 @@ func (m *Model) helpView() string {
 		{"x", "Remove selected skills"},
 		{"+", "Add skill from source"},
 		{"f", "Find skills on skills.sh"},
+		{"S", "Browse popular sources on skills.sh"},
 		{"Tab / g", "Switch project/global scope"},
 		{"i", "Restore from lockfile"},
 		{"y", "Sync from node_modules"},

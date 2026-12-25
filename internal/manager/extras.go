@@ -476,3 +476,42 @@ func PopularSkills(ctx context.Context) ([]FoundSkill, error) {
 	}
 	return out, nil
 }
+
+// PopularSource is an aggregated source repository from the popular skills list.
+type PopularSource struct {
+	Source   string
+	Skills   int
+	Installs int
+}
+
+// PopularSources aggregates the popular skills on skills.sh by source repository.
+func PopularSources(ctx context.Context) ([]PopularSource, error) {
+	skills, err := PopularSkills(ctx)
+	if err != nil {
+		return nil, err
+	}
+	bySource := map[string]*PopularSource{}
+	for _, s := range skills {
+		ps, ok := bySource[s.Source]
+		if !ok {
+			ps = &PopularSource{Source: s.Source}
+			bySource[s.Source] = ps
+		}
+		ps.Skills++
+		ps.Installs += s.Installs
+	}
+	out := make([]PopularSource, 0, len(bySource))
+	for _, ps := range bySource {
+		out = append(out, *ps)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Installs != out[j].Installs {
+			return out[i].Installs > out[j].Installs
+		}
+		if out[i].Skills != out[j].Skills {
+			return out[i].Skills > out[j].Skills
+		}
+		return out[i].Source < out[j].Source
+	})
+	return out, nil
+}

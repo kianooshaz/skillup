@@ -77,6 +77,40 @@ func addFetchCmd(input, cwd string, fullDepth bool) tea.Cmd {
 	}
 }
 
+func sourcesCmd() tea.Cmd {
+	return func() tea.Msg {
+		results, err := manager.PopularSources(context.Background())
+		return sourcesDoneMsg{results: results, err: err}
+	}
+}
+
+func fetchSourcesCmd(results []manager.PopularSource, cwd string) tea.Cmd {
+	return func() tea.Msg {
+		var groups []*source.FetchedSource
+		cleanupAll := func() {
+			for _, g := range groups {
+				if g != nil {
+					g.Cleanup()
+				}
+			}
+		}
+		for _, r := range results {
+			parsed, err := source.ParseSource(r.Source, cwd)
+			if err != nil {
+				cleanupAll()
+				return sourcesFetchDoneMsg{err: err}
+			}
+			fetched, err := source.Fetch(context.Background(), parsed, true)
+			if err != nil {
+				cleanupAll()
+				return sourcesFetchDoneMsg{err: err}
+			}
+			groups = append(groups, fetched)
+		}
+		return sourcesFetchDoneMsg{groups: groups}
+	}
+}
+
 func findPopularCmd() tea.Cmd {
 	return func() tea.Msg {
 		results, err := manager.PopularSkills(context.Background())
