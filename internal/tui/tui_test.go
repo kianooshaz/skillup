@@ -14,6 +14,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/kianooshaz/skillup/internal/agent"
+	"github.com/kianooshaz/skillup/internal/lock"
 	"github.com/kianooshaz/skillup/internal/manager"
 	"github.com/kianooshaz/skillup/internal/skill"
 	"github.com/kianooshaz/skillup/internal/source"
@@ -564,4 +565,50 @@ func TestAddAgentsShowsDetectedFirstAndToggleable(t *testing.T) {
 		t.Fatalf("expected opencode to be selected again")
 	}
 	m.cancelWizard()
+}
+
+func TestFindInstalledChecksSourceNotOnlyName(t *testing.T) {
+	home := setupTUIHome(t)
+	skillDir := filepath.Join(home, ".agents", "skills", "grill-me")
+	writeTUISkill(t, skillDir, "grill-me")
+	hash, err := lock.ComputeSkillFolderHash(skillDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lock.AddSkillToLock("grill-me", lock.SkillLockEntry{
+		Source:          "mattpocock/skills",
+		SourceType:      "github",
+		SourceUrl:       "https://github.com/mattpocock/skills",
+		SkillName:       "grill-me",
+		SkillFolderHash: hash,
+		InstallMode:     "symlink",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	m := NewModel(Options{Cwd: t.TempDir(), NoCheck: true})
+	m.width = 110
+	m.height = 24
+	m.screen = screenFind
+	m.findFocusInput = false
+	m.findResults = []manager.FoundSkill{
+		{Name: "grill-me", Source: "mattpocock/skills", Slug: "mattpocock/skills/grill-me"},
+		{Name: "grill-me", Source: "vinvcn/mattpocock-skills-zh-cn", Slug: "vinvcn/mattpocock-skills-zh-cn/grill-me"},
+		{Name: "grilling", Source: "mattpocock/skills", Slug: "mattpocock/skills/grilling"},
+	}
+	m.findSelected = map[string]bool{}
+	m.refreshFindInstalled()
+	if !m.isFindInstalled(m.findResults[0]) {
+		t.Fatalf("expected same name+source to be installed")
+	}
+	if m.isFindInstalled(m.findResults[1]) {
+		t.Fatalf("different source with same name must not be marked installed")
+	}
+	if m.isFindInstalled(m.findResults[2]) {
+		t.Fatalf("not-installed skill must not be marked installed")
+	}
+	view := m.View()
+	if strings.Count(view, "installed") != 1 {
+		t.Fatalf("expected exactly one installed label in view:\n%s", view)
+	}
 }

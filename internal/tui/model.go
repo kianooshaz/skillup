@@ -147,7 +147,7 @@ type Model struct {
 	findFocusInput bool
 	findResults    []manager.FoundSkill
 	findSelected   map[string]bool
-	findInstalled  map[string]bool
+	findInstalled  map[string]map[string]bool
 	findCursor     int
 	findTop        int
 	findSearched   bool
@@ -240,7 +240,7 @@ func NewModel(opts Options) *Model {
 		agentFilter:     opts.AgentFilter,
 		selected:        map[string]bool{},
 		findSelected:    map[string]bool{},
-		findInstalled:   map[string]bool{},
+		findInstalled:   map[string]map[string]bool{},
 		sourcesSelected: map[string]bool{},
 		screen:          screenLoading,
 		width:           defaultWidth,
@@ -726,12 +726,49 @@ func (m *Model) finishAdd(results []manager.InstallResult) {
 	m.showDone("Add complete", lines, true)
 }
 
+func normalizeSourceKey(src string) string {
+	s := strings.ToLower(strings.TrimSpace(src))
+	for _, prefix := range []string{"https://", "http://", "ssh://", "git@"} {
+		s = strings.TrimPrefix(s, prefix)
+	}
+	for _, host := range []string{"github.com/", "www.github.com/", "gitlab.com/", "www.gitlab.com/"} {
+		s = strings.TrimPrefix(s, host)
+	}
+	s = strings.TrimSuffix(s, ".git")
+	s = strings.Trim(s, "/")
+	return s
+}
+
+func (m *Model) addFindInstalled(it skill.InstalledSkill) {
+	if it.Missing {
+		return
+	}
+	name := strings.ToLower(agent.SanitizeName(it.Name))
+	sources := m.findInstalled[name]
+	if sources == nil {
+		sources = map[string]bool{}
+		m.findInstalled[name] = sources
+	}
+	src := normalizeSourceKey(it.Source)
+	url := normalizeSourceKey(it.SourceURL)
+	if src == "" && url == "" {
+		// Untracked local skill: we cannot know its origin, so treat the name
+		// as installed to avoid overwriting it.
+		sources[""] = true
+		return
+	}
+	if src != "" {
+		sources[src] = true
+	}
+	if url != "" {
+		sources[url] = true
+	}
+}
+
 func (m *Model) refreshFindInstalled() {
-	installed := map[string]bool{}
+	m.findInstalled = map[string]map[string]bool{}
 	for _, it := range m.items {
-		if !it.Missing {
-			installed[strings.ToLower(it.Name)] = true
-		}
+		m.addFindInstalled(it)
 	}
 	for _, global := range []bool{false, true} {
 		items, err := skill.ListInstalled(skill.ListOptions{Global: global, Cwd: m.cwd})
@@ -739,19 +776,24 @@ func (m *Model) refreshFindInstalled() {
 			continue
 		}
 		for _, it := range items {
-			if !it.Missing {
-				installed[strings.ToLower(it.Name)] = true
-			}
+			m.addFindInstalled(it)
 		}
 	}
-	m.findInstalled = installed
 }
 
 func (m *Model) isFindInstalled(r manager.FoundSkill) bool {
 	if m.findInstalled == nil {
 		return false
 	}
-	return m.findInstalled[strings.ToLower(agent.SanitizeName(r.Name))]
+	name := strings.ToLower(agent.SanitizeName(r.Name))
+	sources := m.findInstalled[name]
+	if len(sources) == 0 {
+		return false
+	}
+	if sources[""] {
+		return true
+	}
+	return sources[normalizeSourceKey(r.Source)]
 }
 
 func (m *Model) filteredSources() []manager.PopularSource {
