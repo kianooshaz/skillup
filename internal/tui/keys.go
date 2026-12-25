@@ -245,9 +245,9 @@ func (m *Model) handleListKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.sourcesError = ""
 		m.sourcesSearching = true
 		m.sourcesQuery = ""
-		m.sourcesFiltering = false
+		m.sourcesFiltering = true
 		m.sourcesInput.SetValue("")
-		m.sourcesInput.Blur()
+		m.sourcesInput.Focus()
 		m.screen = screenSources
 		return m, sourcesCmd()
 	case "N":
@@ -761,6 +761,11 @@ func (m *Model) handleSourcesKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.sourcesSearching = true
 		m.sourcesError = ""
 		return m, sourcesCmd()
+	case keyTab, "i":
+		m.sourcesFiltering = true
+		m.sourcesInput.SetValue(m.sourcesQuery)
+		m.sourcesInput.Focus()
+		return m, nil
 	case keyUp, keyK:
 		if m.sourcesCursor > 0 {
 			m.sourcesCursor--
@@ -828,8 +833,16 @@ func (m *Model) handleSourcesFilterKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.sourcesTop = 0
 		return m, nil
 	case keyEnter:
-		m.sourcesFiltering = false
-		m.sourcesInput.Blur()
+		if len(m.filteredSources()) > 0 {
+			m.sourcesFiltering = false
+			m.sourcesInput.Blur()
+		}
+		return m, nil
+	case keyTab:
+		if len(m.filteredSources()) > 0 {
+			m.sourcesFiltering = false
+			m.sourcesInput.Blur()
+		}
 		return m, nil
 	case keyUp:
 		if m.sourcesCursor > 0 {

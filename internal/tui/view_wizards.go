@@ -296,9 +296,8 @@ func (m *Model) sourcesView() string {
 	b.WriteString(titleStyle.Render("\n  Popular sources on skills.sh"))
 	b.WriteString("\n\n")
 	b.WriteString("  " + dimmedStyle.Render("Sources ranked by total installs of their skills") + "\n")
-	if m.sourcesFiltering {
-		b.WriteString(fmt.Sprintf("  %s %s\n", infoStyle.Render("Search:"), m.sourcesInput.View()))
-	} else if m.sourcesQuery != "" {
+	b.WriteString(fmt.Sprintf("  %s %s\n", infoStyle.Render("Search:"), m.sourcesInput.View()))
+	if !m.sourcesFiltering && m.sourcesQuery != "" {
 		list := m.filteredSources()
 		b.WriteString(fmt.Sprintf("  %s %s  %s\n", dimmedStyle.Render("Filter:"), m.sourcesQuery,
 			dimmedStyle.Render(fmt.Sprintf("(%d match%s)", len(list), plural(len(list), "", "es")))))
@@ -341,7 +340,7 @@ func (m *Model) sourcesView() string {
 		b.WriteString(fmt.Sprintf("  %s %d %s selected\n", accentStyle.Render("●"), n, plural(n, "source", "sources")))
 	}
 	if m.sourcesFiltering {
-		b.WriteString("  " + dimmedStyle.Render("Type Filter  ↑/↓ Navigate  Space Select  Enter Apply  Esc Clear") + "\n")
+		b.WriteString("  " + dimmedStyle.Render("Type Search  ↑/↓ Navigate  Space Select  Enter/Tab Browse  a All  n None  r Refresh  Esc Clear") + "\n")
 	} else {
 		b.WriteString("  " + dimmedStyle.Render("↑/↓ Navigate  / Search  Space Select  a All  n None  Enter Install  r Refresh  Esc Back") + "\n")
 	}

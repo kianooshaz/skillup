@@ -607,10 +607,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.sourcesSelected = map[string]bool{}
 		m.sourcesCursor = 0
 		m.sourcesTop = 0
-		m.sourcesQuery = ""
-		m.sourcesFiltering = false
-		m.sourcesInput.SetValue("")
-		m.sourcesInput.Blur()
 		return m, nil
 	case sourcesFetchDoneMsg:
 		if msg.err != nil {

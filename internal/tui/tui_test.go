@@ -452,6 +452,14 @@ func TestSourcesScreenSelectsAndFetchesWholeSource(t *testing.T) {
 	if !strings.Contains(view, "Popular sources") || !strings.Contains(view, "150.0K") {
 		t.Fatalf("unexpected sources view:\n%s", view)
 	}
+	// Search starts focused; Tab moves focus to the source list.
+	if !m.sourcesFiltering {
+		t.Fatalf("expected search to be focused from the start")
+	}
+	sendKey(t, m, tea.KeyTab)
+	if m.sourcesFiltering {
+		t.Fatalf("expected list focus after Tab")
+	}
 	sendKey(t, m, tea.KeySpace)
 	if !m.sourcesSelected[srcRoot] {
 		t.Fatalf("source not selected")
