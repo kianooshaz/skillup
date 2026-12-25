@@ -384,3 +384,30 @@ func TestRemoveWithAgentFilterKeepsCanonicalWhenStillReferenced(t *testing.T) {
 		t.Fatalf("windsurf link should remain: %v", err)
 	}
 }
+
+func TestPopularSkillsParsesHomepage(t *testing.T) {
+	setupHome(t)
+	html := `<!DOCTYPE html><html><body>
+<a href="/_next/static/chunk.js">asset</a>
+<a href="/vercel-labs/skills/find-skills"><span>1</span><span>find-skills</span><span>vercel-labs/skills</span><svg><path d="M0 0"/></svg><span>4.9M</span></a>
+<a href="/mattpocock/skills/grill-me"><span>2</span><span>grill-me</span><span>mattpocock/skills</span><svg><path d="M0 0"/></svg><span>12K</span></a>
+</body></html>`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(html))
+	}))
+	defer srv.Close()
+	t.Setenv("SKILLS_API_URL", srv.URL)
+	results, err := PopularSkills(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 2 {
+		t.Fatalf("expected 2 popular skills, got %+v", results)
+	}
+	if results[0].Name != "find-skills" || results[0].Source != "vercel-labs/skills" || results[0].Installs != 4_900_000 {
+		t.Fatalf("unexpected first result: %+v", results[0])
+	}
+	if results[1].Name != "grill-me" || results[1].Source != "mattpocock/skills" || results[1].Installs != 12_000 {
+		t.Fatalf("unexpected second result: %+v", results[1])
+	}
+}

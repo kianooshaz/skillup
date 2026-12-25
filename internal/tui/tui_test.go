@@ -342,3 +342,44 @@ func TestFindMultiSelectAcrossSources(t *testing.T) {
 		t.Fatalf("wizard not cleaned up")
 	}
 }
+
+func TestFindShowsPopularSkillsByDefault(t *testing.T) {
+	setupTUIHome(t)
+	html := `<a href="/vercel-labs/skills/find-skills"> 1 find-skills vercel-labs/skills <svg><path d="M0 0"/></svg> 4.9M </a>
+<a href="/mattpocock/skills/grill-me"> 2 grill-me mattpocock/skills <svg><path d="M0 0"/></svg> 12K </a>`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(html))
+	}))
+	defer srv.Close()
+	t.Setenv("SKILLS_API_URL", srv.URL)
+
+	m := NewModel(Options{Cwd: t.TempDir(), NoCheck: true})
+	m.width = 110
+	m.height = 24
+	m.screen = screenList
+	cmd := sendRune(t, m, 'f')
+	if cmd == nil {
+		t.Fatalf("expected popular fetch command")
+	}
+	if !m.findSearching {
+		t.Fatalf("expected loading state for popular skills")
+	}
+	msg := cmd()
+	m.Update(msg)
+	if m.findSearching || len(m.findResults) != 2 || !m.findPopular {
+		t.Fatalf("unexpected popular state: searching=%v results=%+v popular=%v", m.findSearching, m.findResults, m.findPopular)
+	}
+	view := m.View()
+	if !strings.Contains(view, "Most installed skills") || !strings.Contains(view, "find-skills") {
+		t.Fatalf("expected popular list in view:\n%s", view)
+	}
+	// Tab moves focus to the results so the default list can be browsed/selected.
+	sendKey(t, m, tea.KeyTab)
+	if m.findFocusInput {
+		t.Fatalf("expected result focus after Tab")
+	}
+	sendKey(t, m, tea.KeySpace)
+	if len(m.findSelected) != 1 {
+		t.Fatalf("expected selected popular result, got %+v", m.findSelected)
+	}
+}

@@ -77,6 +77,13 @@ func addFetchCmd(input, cwd string, fullDepth bool) tea.Cmd {
 	}
 }
 
+func findPopularCmd() tea.Cmd {
+	return func() tea.Msg {
+		results, err := manager.PopularSkills(context.Background())
+		return findPopularDoneMsg{results: results, err: err}
+	}
+}
+
 func findSearchCmd(query string) tea.Cmd {
 	return func() tea.Msg {
 		results, err := manager.SearchSkills(context.Background(), query, "")

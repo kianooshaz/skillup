@@ -226,12 +226,14 @@ func (m *Model) handleListKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.findFocusInput = true
 		m.findResults = nil
 		m.findSearched = false
-		m.findSearching = false
+		m.findSearching = true
+		m.findPopular = false
 		m.findError = ""
 		m.findCursor = 0
 		m.findTop = 0
 		m.findSelected = map[string]bool{}
 		m.screen = screenFind
+		return m, findPopularCmd()
 	case "N":
 		m.initInput.SetValue("")
 		m.initInput.Focus()
@@ -594,14 +596,25 @@ func (m *Model) handleFindKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.findInput.Blur()
 			m.screen = screenList
 			return m, nil
+		case keyTab:
+			if len(m.findResults) > 0 {
+				m.findFocusInput = false
+				m.findInput.Blur()
+			}
+			return m, nil
 		case keyEnter:
 			q := strings.TrimSpace(m.findInput.Value())
 			if q == "" {
-				m.setStatus("Enter a search query.", true)
+				if len(m.findResults) > 0 {
+					m.findFocusInput = false
+					m.findInput.Blur()
+					return m, nil
+				}
 				return m, nil
 			}
 			m.findSearching = true
 			m.findSearched = true
+			m.findPopular = false
 			m.findError = ""
 			m.findResults = nil
 			m.findSelected = map[string]bool{}
@@ -616,7 +629,7 @@ func (m *Model) handleFindKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	case keyEsc, keyQuit:
 		m.screen = screenList
-	case keySearch, "i":
+	case keySearch, "i", keyTab:
 		m.findFocusInput = true
 		m.findInput.Focus()
 	case keyUp, keyK:

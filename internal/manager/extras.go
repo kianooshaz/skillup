@@ -11,7 +11,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -363,4 +365,114 @@ func ConfigGet() (project, global string, err error) {
 // ConfigSet updates one canonical directory setting.
 func ConfigSet(key, value string) error {
 	return lock.SetConfigKey(key, value)
+}
+
+var (
+	popularAnchorRe = regexp.MustCompile(`href="(/[^"?#]+)"`)
+)
+
+var popularReservedPrefixes = map[string]bool{
+	"_next": true, "agents": true, "docs": true, "api": true, "about": true,
+	"brand": true, "rocket": true, "sponsor": true, "skills": true,
+	"submit": true, "trending": true, "login": true, "privacy": true, "terms": true,
+}
+
+func parseCompactCount(raw string) int {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0
+	}
+	mult := 1.0
+	last := raw[len(raw)-1]
+	switch last {
+	case 'K':
+		mult = 1_000
+		raw = raw[:len(raw)-1]
+	case 'M':
+		mult = 1_000_000
+		raw = raw[:len(raw)-1]
+	}
+	f, err := strconv.ParseFloat(raw, 64)
+	if err != nil {
+		return 0
+	}
+	return int(f * mult)
+}
+
+// PopularSkills fetches the most-installed skills listed on the skills.sh homepage.
+func PopularSkills(ctx context.Context) ([]FoundSkill, error) {
+	base := searchAPIBase()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "skillup")
+	resp, err := searchClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return nil, fmt.Errorf("skills.sh returned HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil, err
+	}
+	html := string(body)
+	locs := popularAnchorRe.FindAllStringSubmatchIndex(html, -1)
+	var out []FoundSkill
+	seen := map[string]bool{}
+	for i, loc := range locs {
+		path := html[loc[2]:loc[3]]
+		parts := strings.Split(strings.Trim(path, "/"), "/")
+		if len(parts) < 3 {
+			continue
+		}
+		first := strings.ToLower(parts[0])
+		if strings.HasPrefix(first, "_") || popularReservedPrefixes[first] {
+			continue
+		}
+		slug := strings.Trim(path, "/")
+		if seen[slug] {
+			continue
+		}
+		seen[slug] = true
+		nextStart := len(html)
+		if i+1 < len(locs) {
+			nextStart = locs[i+1][0]
+		}
+		window := html[loc[1]:min(nextStart, loc[1]+6000)]
+		// Drop a trailing partial tag (the next anchor's opening tag is cut at href).
+		if idx := strings.LastIndex(window, "<"); idx >= 0 && !strings.Contains(window[idx:], ">") {
+			window = window[:idx]
+		}
+		// Strip SVG markup first so path coordinates are not mistaken for counts,
+		// then read the row's visible text and take its installs badge.
+		window = regexp.MustCompile(`(?s)<svg.*?</svg>`).ReplaceAllString(window, " ")
+		window = regexp.MustCompile(`<[^>]+>`).ReplaceAllString(window, " ")
+		window = strings.Join(strings.Fields(window), " ")
+		installs := 0
+		if fields := strings.Fields(window); len(fields) > 0 {
+			last := fields[len(fields)-1]
+			if v := parseCompactCount(last); v > 0 {
+				installs = v
+			}
+		}
+		name := agent.SanitizeMetadata(parts[len(parts)-1])
+		source := strings.Join(parts[:len(parts)-1], "/")
+		out = append(out, FoundSkill{
+			Name:     name,
+			Slug:     agent.SanitizeMetadata(slug),
+			Source:   agent.SanitizeMetadata(source),
+			Installs: installs,
+		})
+		if len(out) >= 20 {
+			break
+		}
+	}
+	if len(out) == 0 {
+		return nil, errors.New("no popular skills found on skills.sh")
+	}
+	return out, nil
 }

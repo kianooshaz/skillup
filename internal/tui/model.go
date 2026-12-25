@@ -149,6 +149,7 @@ type Model struct {
 	findTop        int
 	findSearched   bool
 	findSearching  bool
+	findPopular    bool
 	findError      string
 
 	// Init/config/use state.
@@ -182,6 +183,10 @@ type addFetchDoneMsg struct {
 	err     error
 }
 type findSearchDoneMsg struct {
+	results []manager.FoundSkill
+	err     error
+}
+type findPopularDoneMsg struct {
 	results []manager.FoundSkill
 	err     error
 }
@@ -537,9 +542,26 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.findResults = msg.results
 		}
 		m.findSelected = map[string]bool{}
+		m.findPopular = false
 		m.findCursor = 0
 		m.findTop = 0
 		m.ensureFindVisible()
+		return m, nil
+	case findPopularDoneMsg:
+		if m.screen != screenFind || m.findSearched {
+			return m, nil
+		}
+		m.findSearching = false
+		m.findPopular = true
+		if msg.err != nil {
+			m.findError = msg.err.Error()
+		} else {
+			m.findError = ""
+			m.findResults = msg.results
+		}
+		m.findSelected = map[string]bool{}
+		m.findCursor = 0
+		m.findTop = 0
 		return m, nil
 	case findFetchDoneMsg:
 		if msg.err != nil {

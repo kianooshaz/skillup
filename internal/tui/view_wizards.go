@@ -136,8 +136,15 @@ func (m *Model) findView() string {
 	b.WriteString(titleStyle.Render("\n  Find skills on skills.sh"))
 	b.WriteString("\n\n")
 	b.WriteString("  " + infoStyle.Render("Search:") + " " + m.findInput.View() + "\n")
+	if m.findPopular && !m.findSearched {
+		b.WriteString("\n  " + dimmedStyle.Render("Most installed skills on skills.sh") + "\n")
+	}
 	if m.findSearching {
-		b.WriteString("\n  " + m.spinner.View() + " " + dimmedStyle.Render("Searching...") + "\n")
+		label := "Searching..."
+		if !m.findSearched {
+			label = "Loading popular skills..."
+		}
+		b.WriteString("\n  " + m.spinner.View() + " " + dimmedStyle.Render(label) + "\n")
 	}
 	if m.findError != "" {
 		b.WriteString("\n  " + errorStyle.Render(markerError+" "+m.findError) + "\n")
@@ -158,7 +165,7 @@ func (m *Model) findView() string {
 			if m.findSelected[findResultKey(r)] {
 				check = checkboxSelected
 			}
-			line := fmt.Sprintf("  %s %s %s %s", check, padRight(r.Name, 28), padRight(r.Source, 38), fmt.Sprintf("%d", r.Installs))
+			line := fmt.Sprintf("  %s %s %s %s", check, padRight(r.Name, 28), padRight(r.Source, 38), compactCount(r.Installs))
 			if !m.findFocusInput && i == m.findCursor {
 				line = cursorStyle.Render(line)
 			}
@@ -167,7 +174,11 @@ func (m *Model) findView() string {
 	}
 	b.WriteString("\n")
 	if m.findFocusInput {
-		b.WriteString("  " + dimmedStyle.Render("Type query  Enter Search  Esc Back"))
+		if len(m.findResults) > 0 {
+			b.WriteString("  " + dimmedStyle.Render("Type query  Enter Search  Tab Browse  Esc Back"))
+		} else {
+			b.WriteString("  " + dimmedStyle.Render("Type query  Enter Search  Esc Back"))
+		}
 	} else {
 		if n := len(m.findSelected); n > 0 {
 			b.WriteString(fmt.Sprintf("  %s %d selected\n", accentStyle.Render("●"), n))
@@ -236,4 +247,15 @@ func (m *Model) useResultView() string {
 	}
 	b.WriteString("\n  " + dimmedStyle.Render(fmt.Sprintf("Lines %d-%d of %d  ↑/↓ Scroll  Esc/q Back", start+1, end, len(lines))) + "\n")
 	return appStyle.Render(b.String())
+}
+
+func compactCount(n int) string {
+	switch {
+	case n >= 1_000_000:
+		return fmt.Sprintf("%.1fM", float64(n)/1_000_000)
+	case n >= 1_000:
+		return fmt.Sprintf("%.1fK", float64(n)/1_000)
+	default:
+		return fmt.Sprintf("%d", n)
+	}
 }
