@@ -162,6 +162,9 @@ type Model struct {
 	sourcesTop       int
 	sourcesSearching bool
 	sourcesError     string
+	sourcesInput     textinput.Model
+	sourcesQuery     string
+	sourcesFiltering bool
 
 	// Init/config/use state.
 	initInput       textinput.Model
@@ -231,18 +234,21 @@ func NewModel(opts Options) *Model {
 	sp.Style = infoStyle
 
 	m := &Model{
-		cwd:          opts.Cwd,
-		global:       opts.Global,
-		noCheck:      opts.NoCheck,
-		agentFilter:  opts.AgentFilter,
-		selected:     map[string]bool{},
-		screen:       screenLoading,
-		width:        defaultWidth,
-		height:       defaultHeight,
-		loadingStage: "discovering",
-		loadingItem:  "Discovering installed skills...",
-		spinner:      sp,
-		returnTo:     screenList,
+		cwd:             opts.Cwd,
+		global:          opts.Global,
+		noCheck:         opts.NoCheck,
+		agentFilter:     opts.AgentFilter,
+		selected:        map[string]bool{},
+		findSelected:    map[string]bool{},
+		findInstalled:   map[string]bool{},
+		sourcesSelected: map[string]bool{},
+		screen:          screenLoading,
+		width:           defaultWidth,
+		height:          defaultHeight,
+		loadingStage:    "discovering",
+		loadingItem:     "Discovering installed skills...",
+		spinner:         sp,
+		returnTo:        screenList,
 	}
 	m.sourceInput = textinput.New()
 	m.sourceInput.Placeholder = "owner/repo, ./local-path, https://..."
@@ -268,6 +274,10 @@ func NewModel(opts Options) *Model {
 	m.cfgGlobalInput.Placeholder = "~/.agents/skills"
 	m.cfgGlobalInput.CharLimit = 512
 	m.cfgGlobalInput.Width = 50
+	m.sourcesInput = textinput.New()
+	m.sourcesInput.Placeholder = "Filter sources..."
+	m.sourcesInput.CharLimit = 128
+	m.sourcesInput.Width = 50
 	m.useInput = textinput.New()
 	m.useInput.Placeholder = "owner/repo@skill"
 	m.useInput.CharLimit = 256
@@ -597,6 +607,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.sourcesSelected = map[string]bool{}
 		m.sourcesCursor = 0
 		m.sourcesTop = 0
+		m.sourcesQuery = ""
+		m.sourcesFiltering = false
+		m.sourcesInput.SetValue("")
+		m.sourcesInput.Blur()
 		return m, nil
 	case sourcesFetchDoneMsg:
 		if msg.err != nil {
@@ -740,6 +754,20 @@ func (m *Model) isFindInstalled(r manager.FoundSkill) bool {
 	return m.findInstalled[strings.ToLower(agent.SanitizeName(r.Name))]
 }
 
+func (m *Model) filteredSources() []manager.PopularSource {
+	q := strings.ToLower(strings.TrimSpace(m.sourcesQuery))
+	if q == "" {
+		return m.sourcesResults
+	}
+	var out []manager.PopularSource
+	for _, r := range m.sourcesResults {
+		if strings.Contains(strings.ToLower(r.Source), q) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 func findResultKey(r manager.FoundSkill) string {
 	if r.Slug != "" {
 		return r.Slug
@@ -820,6 +848,31 @@ func (m *Model) initAddAgentList() {
 	for _, a := range detected {
 		m.addSelectedAgents[a] = true
 	}
+	m.orderAgentsActiveFirst()
+}
+
+// orderAgentsActiveFirst moves detected/selected agents to the top of the
+// agent list while keeping the remaining agents in their original order.
+func (m *Model) orderAgentsActiveFirst() {
+	detected := m.detectedAgentSet()
+	var active, rest []agent.AgentType
+	for _, a := range m.addAgentList {
+		if m.addSelectedAgents[a] || detected[a] {
+			active = append(active, a)
+		} else {
+			rest = append(rest, a)
+		}
+	}
+	m.addAgentList = append(active, rest...)
+}
+
+// detectedAgentSet returns the agents installed on this machine.
+func (m *Model) detectedAgentSet() map[agent.AgentType]bool {
+	out := map[agent.AgentType]bool{}
+	for _, a := range agent.DetectInstalledAgents(m.cwd) {
+		out[a] = true
+	}
+	return out
 }
 
 // SelectedSkillNames returns currently selected skill names in the add wizard.

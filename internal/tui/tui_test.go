@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"github.com/kianooshaz/skillup/internal/agent"
 	"github.com/kianooshaz/skillup/internal/manager"
 	"github.com/kianooshaz/skillup/internal/skill"
+	"github.com/kianooshaz/skillup/internal/source"
 )
 
 func TestListViewRendersAndFilters(t *testing.T) {
@@ -438,10 +440,6 @@ func TestSourcesScreenSelectsAndFetchesWholeSource(t *testing.T) {
 	if cmd == nil || m.screen != screenSources || !m.sourcesSearching {
 		t.Fatalf("expected sources screen loading")
 	}
-	msg := cmd()
-	if _, ok := msg.(sourcesDoneMsg); !ok {
-		t.Fatalf("expected sourcesDoneMsg, got %T", msg)
-	}
 	m.Update(sourcesDoneMsg{results: []manager.PopularSource{
 		{Source: srcRoot, Skills: 2, Installs: 150_000},
 		{Source: "other/repo", Skills: 1, Installs: 80_000},
@@ -461,7 +459,7 @@ func TestSourcesScreenSelectsAndFetchesWholeSource(t *testing.T) {
 	if cmd == nil {
 		t.Fatalf("expected fetch command")
 	}
-	msg = cmd()
+	msg := cmd()
 	if done, ok := msg.(sourcesFetchDoneMsg); ok && done.err != nil {
 		t.Fatalf("fetch failed: %v", done.err)
 	}
@@ -474,6 +472,96 @@ func TestSourcesScreenSelectsAndFetchesWholeSource(t *testing.T) {
 	}
 	if len(m.selectedAddSkillNames()) != 2 {
 		t.Fatalf("expected whole source preselected, got %v", m.selectedAddSkillNames())
+	}
+	m.cancelWizard()
+}
+
+func TestSourcesFilter(t *testing.T) {
+	setupTUIHome(t)
+	m := NewModel(Options{Cwd: t.TempDir(), NoCheck: true})
+	m.width = 110
+	m.height = 24
+	m.screen = screenSources
+	m.sourcesResults = []manager.PopularSource{
+		{Source: "mattpocock/skills", Skills: 8, Installs: 5_700_000},
+		{Source: "vercel-labs/skills", Skills: 1, Installs: 4_900_000},
+	}
+	sendRune(t, m, '/')
+	if !m.sourcesFiltering {
+		t.Fatalf("expected filtering mode")
+	}
+	for _, r := range "matt" {
+		m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+	}
+	if m.sourcesQuery != "matt" {
+		t.Fatalf("unexpected query: %q", m.sourcesQuery)
+	}
+	list := m.filteredSources()
+	if len(list) != 1 || list[0].Source != "mattpocock/skills" {
+		t.Fatalf("unexpected filtered sources: %+v", list)
+	}
+	if view := m.View(); !strings.Contains(view, "mattpocock/skills") || strings.Contains(view, "vercel-labs/skills") {
+		t.Fatalf("unexpected filtered view:\n%s", view)
+	}
+	sendKey(t, m, tea.KeySpace)
+	if !m.sourcesSelected["mattpocock/skills"] {
+		t.Fatalf("expected filtered source selection")
+	}
+	sendKey(t, m, tea.KeyEnter)
+	if m.sourcesFiltering {
+		t.Fatalf("expected filtering to end after Enter")
+	}
+	if m.sourcesQuery != "matt" {
+		t.Fatalf("expected filter to remain applied")
+	}
+	sendKey(t, m, tea.KeyEsc)
+	if m.sourcesQuery != "" || m.screen != screenSources {
+		t.Fatalf("expected Esc to clear filter and stay on sources, query=%q screen=%v", m.sourcesQuery, m.screen)
+	}
+}
+
+func TestAddAgentsShowsDetectedFirstAndToggleable(t *testing.T) {
+	home := setupTUIHome(t)
+	if err := os.MkdirAll(filepath.Join(home, ".config", "opencode"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(home, ".config", "zed"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	agent.RefreshAgents()
+
+	m := NewModel(Options{Cwd: t.TempDir(), NoCheck: true})
+	m.width = 110
+	m.height = 30
+	m.screen = screenList
+	srcRoot := t.TempDir()
+	writeTUISkill(t, filepath.Join(srcRoot, "demo"), "demo")
+	fetched, err := manager.FetchSource(context.Background(), srcRoot, m.cwd, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.enterAgentsForFetched([]*source.FetchedSource{fetched})
+	if len(m.addAgentList) < 2 {
+		t.Fatalf("agent list too small")
+	}
+	if m.addAgentList[0] != "opencode" || m.addAgentList[1] != "zed" {
+		t.Fatalf("expected detected agents first, got %v", m.addAgentList[:4])
+	}
+	if !m.addSelectedAgents["opencode"] || !m.addSelectedAgents["zed"] {
+		t.Fatalf("detected agents should be selected by default")
+	}
+	view := m.View()
+	if !strings.Contains(view, "detected") {
+		t.Fatalf("expected detected label in view:\n%s", view)
+	}
+	// Space toggles a detected agent off like any other agent.
+	sendKey(t, m, tea.KeySpace)
+	if m.addSelectedAgents["opencode"] {
+		t.Fatalf("expected opencode to be deselected")
+	}
+	sendKey(t, m, tea.KeySpace)
+	if !m.addSelectedAgents["opencode"] {
+		t.Fatalf("expected opencode to be selected again")
 	}
 	m.cancelWizard()
 }

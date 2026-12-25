@@ -88,22 +88,19 @@ func (m *Model) addAgentsView() string {
 		mutedStyle.Render("Selected agents:"), len(m.selectedAddAgents()),
 	))
 	b.WriteString(fmt.Sprintf("  %s %s\n", mutedStyle.Render("Skills:"), strings.Join(names, ", ")))
-	b.WriteString(fmt.Sprintf("  %s %s  %s\n\n",
-		mutedStyle.Render("Options:"),
-		dimmedStyle.Render("Tab/g scope · c copy/symlink · * all · 0 none · t detected"),
-		"",
-	))
+	b.WriteString(fmt.Sprintf("  %s %s\n", mutedStyle.Render("Options:"),
+		dimmedStyle.Render("Tab/g scope · c copy/symlink · * all · 0 none · t detected")))
+	b.WriteString("  " + dimmedStyle.Render("Active/detected agents are shown first with ●; Space toggles any agent.") + "\n\n")
 	h := m.addAgentHeight()
 	end := min(m.addAgentTop+h, len(m.addAgentList))
-	detected := map[agent.AgentType]bool{}
-	for _, a := range agent.DetectInstalledAgents(m.cwd) {
-		detected[a] = true
-	}
+	detected := m.detectedAgentSet()
 	for i := m.addAgentTop; i < end; i++ {
 		a := m.addAgentList[i]
 		cfg := agent.Agents[a]
+		selected := m.addSelectedAgents[a]
+		isDetected := detected[a]
 		check := checkboxEmpty
-		if m.addSelectedAgents[a] {
+		if selected {
 			check = checkboxSelected
 		}
 		label := string(a)
@@ -111,10 +108,25 @@ func (m *Model) addAgentsView() string {
 			label = fmt.Sprintf("%s (%s)", cfg.DisplayName, a)
 		}
 		marker := "  "
-		if detected[a] {
+		if isDetected {
 			marker = successStyle.Render("● ")
 		}
-		line := fmt.Sprintf("  %s %s %s", check, marker, padRight(label, 42))
+		// Detected/active agents are highlighted; the rest stay dimmed.
+		labelCell := padRight(label, 36)
+		stateCell := padRight("", 10)
+		if selected && isDetected {
+			stateCell = successStyle.Render(padRight("detected", 10))
+		} else if isDetected {
+			stateCell = warningStyle.Render(padRight("detected", 10))
+		} else if selected {
+			stateCell = infoStyle.Render(padRight("selected", 10))
+		}
+		if isDetected {
+			labelCell = accentStyle.Render(labelCell)
+		} else {
+			labelCell = mutedStyle.Render(labelCell)
+		}
+		line := fmt.Sprintf("  %s %s %s %s", check, marker, labelCell, stateCell)
 		if i == m.addAgentCursor {
 			line = cursorStyle.Render(line)
 		}
@@ -284,21 +296,29 @@ func (m *Model) sourcesView() string {
 	b.WriteString(titleStyle.Render("\n  Popular sources on skills.sh"))
 	b.WriteString("\n\n")
 	b.WriteString("  " + dimmedStyle.Render("Sources ranked by total installs of their skills") + "\n")
+	if m.sourcesFiltering {
+		b.WriteString(fmt.Sprintf("  %s %s\n", infoStyle.Render("Search:"), m.sourcesInput.View()))
+	} else if m.sourcesQuery != "" {
+		list := m.filteredSources()
+		b.WriteString(fmt.Sprintf("  %s %s  %s\n", dimmedStyle.Render("Filter:"), m.sourcesQuery,
+			dimmedStyle.Render(fmt.Sprintf("(%d match%s)", len(list), plural(len(list), "", "es")))))
+	}
 	if m.sourcesSearching {
 		b.WriteString("\n  " + m.spinner.View() + " " + dimmedStyle.Render("Loading popular sources...") + "\n")
 	}
 	if m.sourcesError != "" {
 		b.WriteString("\n  " + errorStyle.Render(markerError+" "+m.sourcesError) + "\n")
 	}
-	if len(m.sourcesResults) > 0 {
+	list := m.filteredSources()
+	if len(list) > 0 {
 		b.WriteString("\n")
 		header := fmt.Sprintf("  %s %s %s %s", "  ", padRight("Source", 40), padRight("Skills", 8), padRight("Installs", 9))
 		b.WriteString(dimmedStyle.Render(header) + "\n")
 		b.WriteString(dimmedStyle.Render(strings.Repeat("─", max(m.width-4, 50))) + "\n")
 		h := m.sourcesHeight()
-		end := min(m.sourcesTop+h, len(m.sourcesResults))
+		end := min(m.sourcesTop+h, len(list))
 		for i := m.sourcesTop; i < end; i++ {
-			r := m.sourcesResults[i]
+			r := list[i]
 			check := checkboxEmpty
 			if m.sourcesSelected[r.Source] {
 				check = checkboxSelected
@@ -313,11 +333,17 @@ func (m *Model) sourcesView() string {
 			}
 			b.WriteString(line + "\n")
 		}
+	} else if m.sourcesQuery != "" && !m.sourcesSearching {
+		b.WriteString("\n  " + dimmedStyle.Render("No sources match the current filter.") + "\n")
 	}
 	b.WriteString("\n")
 	if n := len(m.sourcesSelected); n > 0 {
 		b.WriteString(fmt.Sprintf("  %s %d %s selected\n", accentStyle.Render("●"), n, plural(n, "source", "sources")))
 	}
-	b.WriteString("  " + dimmedStyle.Render("↑/↓ Navigate  Space Select  a All  n None  Enter Install  r Refresh  Esc Back") + "\n")
+	if m.sourcesFiltering {
+		b.WriteString("  " + dimmedStyle.Render("Type Filter  ↑/↓ Navigate  Space Select  Enter Apply  Esc Clear") + "\n")
+	} else {
+		b.WriteString("  " + dimmedStyle.Render("↑/↓ Navigate  / Search  Space Select  a All  n None  Enter Install  r Refresh  Esc Back") + "\n")
+	}
 	return appStyle.Render(b.String())
 }

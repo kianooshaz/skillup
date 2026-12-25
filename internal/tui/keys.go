@@ -244,6 +244,10 @@ func (m *Model) handleListKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.sourcesTop = 0
 		m.sourcesError = ""
 		m.sourcesSearching = true
+		m.sourcesQuery = ""
+		m.sourcesFiltering = false
+		m.sourcesInput.SetValue("")
+		m.sourcesInput.Blur()
 		m.screen = screenSources
 		return m, sourcesCmd()
 	case "N":
@@ -722,28 +726,36 @@ func (m *Model) sourcesHeight() int {
 	return h
 }
 
-func (m *Model) ensureSourcesVisible() {
-	h := m.sourcesHeight()
-	if m.sourcesCursor < m.sourcesTop {
-		m.sourcesTop = m.sourcesCursor
-	}
-	if m.sourcesCursor >= m.sourcesTop+h {
-		m.sourcesTop = m.sourcesCursor - h + 1
-	}
-	if m.sourcesTop < 0 {
-		m.sourcesTop = 0
-	}
-	maxTop := max(len(m.sourcesResults)-h, 0)
-	if m.sourcesTop > maxTop {
-		m.sourcesTop = maxTop
-	}
-}
-
 func (m *Model) handleSourcesKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.sourcesFiltering {
+		return m.handleSourcesFilterKey(msg)
+	}
+	list := m.filteredSources()
 	switch msg.String() {
 	case keyCtrlC:
 		return m, tea.Quit
-	case keyQuit, keyEsc:
+	case keySearch:
+		m.sourcesFiltering = true
+		m.sourcesInput.SetValue(m.sourcesQuery)
+		m.sourcesInput.Focus()
+		return m, nil
+	case keyQuit:
+		if m.sourcesQuery != "" {
+			m.sourcesQuery = ""
+			m.sourcesInput.SetValue("")
+			m.sourcesCursor = 0
+			m.sourcesTop = 0
+			return m, nil
+		}
+		m.screen = screenList
+	case keyEsc:
+		if m.sourcesQuery != "" {
+			m.sourcesQuery = ""
+			m.sourcesInput.SetValue("")
+			m.sourcesCursor = 0
+			m.sourcesTop = 0
+			return m, nil
+		}
 		m.screen = screenList
 	case "r":
 		m.sourcesSearching = true
@@ -755,7 +767,7 @@ func (m *Model) handleSourcesKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.ensureSourcesVisible()
 		}
 	case keyDown, keyJ:
-		if m.sourcesCursor < len(m.sourcesResults)-1 {
+		if m.sourcesCursor < len(list)-1 {
 			m.sourcesCursor++
 			m.ensureSourcesVisible()
 		}
@@ -763,13 +775,13 @@ func (m *Model) handleSourcesKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.sourcesCursor = max(m.sourcesCursor-m.sourcesHeight(), 0)
 		m.ensureSourcesVisible()
 	case "pgdown":
-		if len(m.sourcesResults) > 0 {
-			m.sourcesCursor = min(m.sourcesCursor+m.sourcesHeight(), len(m.sourcesResults)-1)
+		if len(list) > 0 {
+			m.sourcesCursor = min(m.sourcesCursor+m.sourcesHeight(), len(list)-1)
 		}
 		m.ensureSourcesVisible()
 	case keySpace:
-		if m.sourcesCursor >= 0 && m.sourcesCursor < len(m.sourcesResults) {
-			src := m.sourcesResults[m.sourcesCursor].Source
+		if m.sourcesCursor >= 0 && m.sourcesCursor < len(list) {
+			src := list[m.sourcesCursor].Source
 			if m.sourcesSelected[src] {
 				delete(m.sourcesSelected, src)
 			} else {
@@ -777,23 +789,23 @@ func (m *Model) handleSourcesKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 		}
 	case keyAll:
-		for _, r := range m.sourcesResults {
+		for _, r := range list {
 			m.sourcesSelected[r.Source] = true
 		}
 	case keyNone:
 		m.sourcesSelected = map[string]bool{}
 	case keyEnter:
 		var chosen []manager.PopularSource
-		for _, r := range m.sourcesResults {
+		for _, r := range list {
 			if m.sourcesSelected[r.Source] {
 				chosen = append(chosen, r)
 			}
 		}
 		if len(chosen) == 0 {
-			if m.sourcesCursor < 0 || m.sourcesCursor >= len(m.sourcesResults) {
+			if m.sourcesCursor < 0 || m.sourcesCursor >= len(list) {
 				return m, nil
 			}
-			chosen = []manager.PopularSource{m.sourcesResults[m.sourcesCursor]}
+			chosen = []manager.PopularSource{list[m.sourcesCursor]}
 		}
 		m.screen = screenProcessing
 		m.procKind = procSources
@@ -801,6 +813,74 @@ func (m *Model) handleSourcesKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, fetchSourcesCmd(chosen, m.cwd)
 	}
 	return m, nil
+}
+
+func (m *Model) handleSourcesFilterKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case keyCtrlC:
+		return m, tea.Quit
+	case keyEsc:
+		m.sourcesFiltering = false
+		m.sourcesQuery = ""
+		m.sourcesInput.SetValue("")
+		m.sourcesInput.Blur()
+		m.sourcesCursor = 0
+		m.sourcesTop = 0
+		return m, nil
+	case keyEnter:
+		m.sourcesFiltering = false
+		m.sourcesInput.Blur()
+		return m, nil
+	case keyUp:
+		if m.sourcesCursor > 0 {
+			m.sourcesCursor--
+			m.ensureSourcesVisible()
+		}
+		return m, nil
+	case keyDown:
+		if m.sourcesCursor < len(m.filteredSources())-1 {
+			m.sourcesCursor++
+			m.ensureSourcesVisible()
+		}
+		return m, nil
+	case keySpace:
+		list := m.filteredSources()
+		if m.sourcesCursor >= 0 && m.sourcesCursor < len(list) {
+			src := list[m.sourcesCursor].Source
+			if m.sourcesSelected[src] {
+				delete(m.sourcesSelected, src)
+			} else {
+				m.sourcesSelected[src] = true
+			}
+		}
+		return m, nil
+	}
+	var cmd tea.Cmd
+	m.sourcesInput, cmd = m.sourcesInput.Update(msg)
+	q := m.sourcesInput.Value()
+	if q != m.sourcesQuery {
+		m.sourcesQuery = q
+		m.sourcesCursor = 0
+		m.sourcesTop = 0
+	}
+	return m, cmd
+}
+
+func (m *Model) ensureSourcesVisible() {
+	h := m.sourcesHeight()
+	if m.sourcesCursor < m.sourcesTop {
+		m.sourcesTop = m.sourcesCursor
+	}
+	if m.sourcesCursor >= m.sourcesTop+h {
+		m.sourcesTop = m.sourcesCursor - h + 1
+	}
+	if m.sourcesTop < 0 {
+		m.sourcesTop = 0
+	}
+	maxTop := max(len(m.filteredSources())-h, 0)
+	if m.sourcesTop > maxTop {
+		m.sourcesTop = maxTop
+	}
 }
 
 func (m *Model) handleInitKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
